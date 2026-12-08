@@ -350,7 +350,7 @@ export default function App() {
         setViewMode('admin');
         setPinModal({ open: false, type: '', target: null });
       } else {
-        setPinError('관리자 비밀번호가 일치하지 않습니다. (초기값: 0000)');
+        setPinError('관리자 비밀번호가 일치하지 않습니다.');
       }
     }
   };
@@ -1231,7 +1231,41 @@ export default function App() {
               </div>
             </section>
           </div>
-        </main>
+        <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+  <h3 className="text-base font-bold text-slate-900 mb-3">관리자 비밀번호 변경</h3>
+  <div className="flex gap-2">
+    <input
+      type="password"
+      inputMode="numeric"
+      maxLength={4}
+      placeholder="새 4자리 숫자"
+      id="newAdminPinInput"
+      className="border border-slate-300 rounded-xl px-3.5 py-2 text-sm flex-1"
+    />
+    <button
+      type="button"
+      onClick={async () => {
+        const val = (document.getElementById('newAdminPinInput')?.value || '').replace(/\D/g, '');
+        if (val.length !== 4) {
+          alert('4자리 숫자를 입력해주세요.');
+          return;
+        }
+        try {
+          await setDoc(doc(db, 'settings', 'admin'), { pin: val }, { merge: true });
+          alert('관리자 비밀번호가 변경되었습니다.');
+          const el = document.getElementById('newAdminPinInput');
+          if (el) el.value = '';
+        } catch (e) {
+          alert('저장 중 오류가 발생했습니다.');
+        }
+      }}
+      className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
+    >
+      변경
+    </button>
+  </div>
+</section>
+</main>
       )}
 
       {/* MODAL 1: 4자리 비밀번호 생성 / 인증 모달 */}
