@@ -1258,7 +1258,7 @@ export default function App() {
             <p className="text-xs text-slate-500 mt-1 mb-5">
               {pinModal.type === 'create' && '본인만 사용할 4자리 숫자 비밀번호를 새로 설정해주세요.'}
               {pinModal.type === 'verify' && '본인이 설정한 4자리 숫자 비밀번호를 입력하세요.'}
-              {pinModal.type === 'admin' && '관리자 비밀번호 4자리를 입력하세요. (기본값: 0000)'}
+              {pinModal.type === 'admin' && '관리자 비밀번호 4자리를 입력하세요.'}
             </p>
 
             <form onSubmit={handlePinSubmit}>
