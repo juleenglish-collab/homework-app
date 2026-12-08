@@ -346,7 +346,8 @@ export default function App() {
         setPinError('비밀번호가 일치하지 않습니다.');
       }
     } else if (pinModal.type === 'admin') {
-      if (pinInput === (adminConfig?.pin || adminConfig?.adminPin || '0000')) {
+      const expectedAdminPin = String(adminConfig?.pin ?? adminConfig?.adminPin ?? '0000');
+if (String(pinInput) === expectedAdminPin) {
         setViewMode('admin');
         setPinModal({ open: false, type: '', target: null });
       } else {
