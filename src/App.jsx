@@ -306,9 +306,7 @@ export default function App() {
     const record = submissions[docId];
     const requiredSubjects = SUBJECTS.filter((s) => isSubjectRequiredOnDate(studentName, s.id, dateStr));
 
-    if (!record || !record.subjects) {
-      return requiredSubjects.length > 0 ? 'unsubmitted' : 'waiting';
-    }
+    if (!record || !record.subjects) return 'waiting';
 
     let submittedCount = 0;
     requiredSubjects.forEach((sub) => {
@@ -325,7 +323,7 @@ export default function App() {
     if (submittedCount > 0 || anySubmitted) {
       return 'partial';
     }
-    return requiredSubjects.length > 0 ? 'unsubmitted' : 'waiting';
+    return 'waiting';
   };
 
   const handleStudentClick = (studentName) => {
@@ -538,13 +536,6 @@ export default function App() {
         </span>
       );
     }
-    if (status === 'unsubmitted') {
-      return (
-        <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-rose-500 text-white shadow-2xs">
-          미제출
-        </span>
-      );
-    }
     return (
       <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-slate-600 text-white">
         제출 대기중
@@ -677,8 +668,6 @@ export default function App() {
                   ? 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'
                   : status === 'partial'
                   ? 'bg-amber-50/70 border-amber-200 hover:border-amber-400'
-                  : status === 'unsubmitted'
-                  ? 'bg-rose-50/70 border-rose-200 hover:border-rose-400'
                   : 'bg-slate-100/80 border-slate-200 hover:border-slate-400';
 
               return (
@@ -973,9 +962,6 @@ export default function App() {
                   <span className="w-3.5 h-3.5 rounded bg-amber-400 inline-block"></span> 일부
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded bg-rose-500 inline-block"></span> 미제출
-                </span>
-                <span className="flex items-center gap-1.5">
                   <span className="w-3.5 h-3.5 rounded bg-slate-200 inline-block"></span> 대기
                 </span>
               </div>
@@ -1014,9 +1000,6 @@ export default function App() {
                         } else if (status === 'partial') {
                           cellBg = 'bg-amber-400 hover:bg-amber-500 text-white shadow-sm';
                           label = '일부';
-                        } else if (status === 'unsubmitted') {
-                          cellBg = 'bg-rose-500 hover:bg-rose-600 text-white shadow-sm';
-                          label = '미제출';
                         }
 
                         return (
