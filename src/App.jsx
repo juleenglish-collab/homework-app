@@ -11,14 +11,15 @@ import {
 // ==========================================
 // 1. Firebase 초기화 및 설정
 // ==========================================
-// 아래 firebaseConfig 중괄호 { ... } 안에 본인의 Firebase 웹 앱 설정값을 넣어주세요.
-const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {apiKey: "AIzaSyBNMPQ1m49zYN-rzd0H5I8K4vSZYz4d0tM",
-  authDomain: "homework-check-c1e82.firebaseapp.com",
-  projectId: "homework-check-c1e82",
-  storageBucket: "homework-check-c1e82.firebasestorage.app",
-  messagingSenderId: "624356798026",
-  appId: "1:624356798026:web:74c24cb5dcd59099b000b3",
-  measurementId: "G-S8QFEBR7DX"};
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+  apiKey: "AIzaSyBNMPQ1m49zYN-rzd0H5I8K4vSZYz4d0tM",
+  authDomain: "homework-check-c1e82.firebaseapp.com",
+  projectId: "homework-check-c1e82",
+  storageBucket: "homework-check-c1e82.firebasestorage.app",
+  messagingSenderId: "624356798026",
+  appId: "1:624356798026:web:74c24cb5dcd59099b000b3",
+  measurementId: "G-S8QFEBR7DX"
+};
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -105,6 +106,7 @@ export default function App() {
   const [submissions, setSubmissions] = useState({});
   const [adminConfig, setAdminConfig] = useState({
     adminPin: '0000',
+    pin: '0000',
     subjectFrequency: { vocab: 'daily', listening: 'daily', grammar: 'every2days', reading: 'every2days' },
     studentSubjectFrequency: {},
     regularAlarm: {
@@ -121,6 +123,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState('12-10');
   const [activeSubject, setActiveSubject] = useState('vocab');
   const [adminFreqStudent, setAdminFreqStudent] = useState('유담');
+  const [newAdminPin, setNewAdminPin] = useState('');
   const [pinModal, setPinModal] = useState({ open: false, type: '', target: null });
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -208,7 +211,14 @@ export default function App() {
       doc(db, 'artifacts', appId, 'public', 'data', 'admin_settings', 'config'),
       (docSnap) => {
         if (docSnap.exists()) {
-          setAdminConfig((prev) => ({ ...prev, ...docSnap.data() }));
+          const docData = docSnap.data();
+          const resolvedPin = String(docData.adminPin ?? docData.pin ?? '0000');
+          setAdminConfig((prev) => ({
+            ...prev,
+            ...docData,
+            adminPin: resolvedPin,
+            pin: resolvedPin
+          }));
         }
       },
       (err) => console.error('Admin config error:', err)
@@ -327,7 +337,7 @@ export default function App() {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'student_profiles', pinModal.target), {
           name: pinModal.target,
           pin: pinInput,
-          personalAlarm: { enabled: false, time: '21:00' }
+          personalAlarm: profiles[pinModal.target]?.personalAlarm || { enabled: false, time: '21:00' }
         }, { merge: true });
         setSelectedStudent(pinModal.target);
         setViewMode('student');
@@ -346,7 +356,8 @@ export default function App() {
         setPinError('비밀번호가 일치하지 않습니다.');
       }
     } else if (pinModal.type === 'admin') {
-      if (pinInput === (adminConfig.adminPin || '0000')) {
+      const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000');
+      if (String(pinInput) === expectedAdminPin) {
         setViewMode('admin');
         setPinModal({ open: false, type: '', target: null });
       } else {
@@ -469,17 +480,39 @@ export default function App() {
   const saveAdminSettings = async (newConfig) => {
     if (!user) return;
     try {
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_settings', 'config'), newConfig, { merge: true });
+      const normalizedConfig = {
+        ...newConfig,
+        adminPin: String(newConfig.adminPin ?? newConfig.pin ?? '0000'),
+        pin: String(newConfig.adminPin ?? newConfig.pin ?? '0000')
+      };
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_settings', 'config'), normalizedConfig, { merge: true });
+      setAdminConfig(normalizedConfig);
       showToast('관리자 설정이 저장되었습니다.', 'success');
     } catch (err) {
       showToast('설정 저장 실패', 'error');
     }
   };
 
+  const handleAdminPinChange = async () => {
+    const cleaned = newAdminPin.replace(/\D/g, '');
+    if (cleaned.length !== 4) {
+      showToast('관리자 비밀번호는 숫자 4자리로 입력해주세요.', 'error');
+      return;
+    }
+    const updatedConfig = {
+      ...adminConfig,
+      adminPin: cleaned,
+      pin: cleaned
+    };
+    await saveAdminSettings(updatedConfig);
+    setNewAdminPin('');
+    showToast(`관리자 비밀번호가 (${cleaned})로 변경되었습니다!`, 'success');
+  };
+
   const renderStatusBadge = (status) => {
     if (status === 'completed') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
           제출 완료
         </span>
@@ -487,14 +520,14 @@ export default function App() {
     }
     if (status === 'partial') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
           <span className="w-2 h-2 rounded-full bg-amber-500"></span>
           일부 제출
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
         <span className="w-2 h-2 rounded-full bg-slate-400"></span>
         제출 대기중
       </span>
@@ -584,41 +617,40 @@ export default function App() {
 
       {/* VIEW 1: 메인 홈 */}
       {viewMode === 'home' && (
-        <main className="max-w-4xl mx-auto px-4 pt-8">
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <main className="max-w-3xl mx-auto px-4 pt-6">
+          <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 mb-5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
                 <Calendar className="w-5 h-5" />
               </div>
               <div>
                 <h2 className="font-bold text-slate-800 text-sm">제출 현황 조회 기준일</h2>
-                <p className="text-xs text-slate-500">날짜를 변경하여 학생별 제출 상태를 확인하세요</p>
+                <p className="text-xs text-slate-500">날짜를 변경해 학생별 제출 상태를 확인하세요</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-              <select
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                {TRACKER_DATES.map((d) => (
-                  <option key={d} value={d}>
-                    {d.replace('-', '월 ')}일
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              {TRACKER_DATES.map((d) => (
+                <option key={d} value={d}>
+                  {d.replace('-', '월 ')}일
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="font-bold text-slate-800 text-base">학생 이름 탭을 선택하세요</h3>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-bold text-slate-800 text-base">학생 선택</h3>
             <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" /> 제출 사진은 5일 보관 후 자동 폐기됩니다
+              <Clock className="w-3.5 h-3.5" /> 사진 5일 보관 후 자동 폐기
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* 네 명 이름 탭: 한 화면에 들어오는 2x2 둥근 정사각형 카드 */}
+          <div className="grid grid-cols-2 gap-3.5 sm:gap-5 max-w-xl mx-auto">
             {STUDENTS.map((student) => {
               const status = getStudentDayStatus(student, selectedDate);
               const hasPin = Boolean(profiles[student]?.pin);
@@ -629,50 +661,45 @@ export default function App() {
               );
 
               return (
-                <div
+                <button
+                  type="button"
                   key={student}
                   onClick={() => handleStudentClick(student)}
-                  className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm hover:shadow-md hover:border-indigo-300 transition-all cursor-pointer group relative overflow-hidden"
+                  className="aspect-square bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm hover:shadow-md hover:border-indigo-400 transition-all cursor-pointer group flex flex-col items-center justify-between text-center active:scale-95"
                 >
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-lg flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
-                        {student[0]}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-bold text-xl text-slate-900">{student}</h4>
-                          {hasPin ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                              <Lock className="w-3 h-3" /> 잠금됨
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600 font-medium">
-                              <Unlock className="w-3 h-3" /> 비밀번호 미설정
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {selectedDate.replace('-', '/')} 기준 제출 영역: {submittedSubs.length} / {SUBJECTS.length}개
-                        </p>
-                      </div>
-                    </div>
+                  <div className="w-full flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                      {submittedSubs.length}/{SUBJECTS.length} 제출
+                    </span>
+                    {hasPin ? (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">
+                        <Lock className="w-2.5 h-2.5" /> 잠금
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 font-semibold">
+                        <Unlock className="w-2.5 h-2.5" /> 미설정
+                      </span>
+                    )}
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                    {renderStatusBadge(status)}
-                    <span className="text-xs font-semibold text-indigo-600 group-hover:translate-x-1 transition-transform flex items-center gap-1">
-                      숙제 제출하기 <ChevronRight className="w-4 h-4" />
-                    </span>
+                  <div className="flex flex-col items-center gap-2 my-auto">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-2xl flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+                      {student[0]}
+                    </div>
+                    <h4 className="font-bold text-lg sm:text-xl text-slate-900">{student}</h4>
                   </div>
-                </div>
+
+                  <div className="w-full flex flex-col items-center gap-1">
+                    {renderStatusBadge(status)}
+                  </div>
+                </button>
               );
             })}
           </div>
 
-          <div className="mt-8 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex items-center justify-between">
+          <div className="mt-6 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-600 text-white rounded-xl">
+              <div className="p-2.5 bg-indigo-600 text-white rounded-xl shrink-0">
                 <Bell className="w-5 h-5" />
               </div>
               <div>
@@ -691,7 +718,7 @@ export default function App() {
                   })()}
                 </p>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  학생 탭 내부에서 본인이 원하는 시간의 개별 알람도 추가로 설정할 수 있습니다.
+                  학생 방에서 개인 맞춤 알람 시간도 추가로 설정할 수 있습니다.
                 </p>
               </div>
             </div>
@@ -753,660 +780,3 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <input
                   type="time"
-                  value={profiles[selectedStudent]?.personalAlarm?.time || '21:00'}
-                  onChange={(e) =>
-                    savePersonalAlarm(
-                      profiles[selectedStudent]?.personalAlarm?.enabled ?? true,
-                      e.target.value
-                    )
-                  }
-                  className="border border-slate-300 rounded-lg px-2.5 py-1 text-sm font-medium text-slate-700"
-                />
-                <button
-                  onClick={() =>
-                    savePersonalAlarm(
-                      !(profiles[selectedStudent]?.personalAlarm?.enabled),
-                      profiles[selectedStudent]?.personalAlarm?.time || '21:00'
-                    )
-                  }
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    profiles[selectedStudent]?.personalAlarm?.enabled
-                      ? 'bg-amber-500 text-white'
-                      : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {profiles[selectedStudent]?.personalAlarm?.enabled ? '알람 켜짐' : '알람 꺼짐'}
-                </button>
-                <button
-                  onClick={() => {
-                    setPinInput('');
-                    setPinError('');
-                    setPinModal({ open: true, type: 'create', target: selectedStudent });
-                  }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
-                >
-                  비밀번호 변경
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2 mb-6">
-            {SUBJECTS.map((sub) => {
-              const Icon = sub.icon;
-              const isSelected = activeSubject === sub.id;
-              const docId = `${selectedStudent}_${selectedDate}`;
-              const photos = submissions[docId]?.subjects?.[sub.id] || [];
-              const isRequired = isSubjectRequiredOnDate(selectedStudent, sub.id, selectedDate);
-
-              return (
-                <button
-                  key={sub.id}
-                  onClick={() => setActiveSubject(sub.id)}
-                  className={`p-3.5 rounded-2xl border text-left transition-all relative flex flex-col items-center sm:items-start gap-1.5 ${
-                    isSelected
-                      ? 'bg-white border-indigo-600 ring-2 ring-indigo-600/20 shadow-sm'
-                      : 'bg-white/70 border-slate-200 hover:bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <div className={`p-2 rounded-xl ${sub.bg} ${sub.color}`}>
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    {photos.length > 0 && (
-                      <span className="px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-700 rounded-full">
-                        {photos.length}장
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1">
-                    <p className="font-bold text-sm text-slate-900">{sub.name}</p>
-                    <p className="text-[11px] text-slate-500">
-                      {isRequired ? '오늘 필수 제출' : '선택/격일 과목'}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {(() => {
-            const currentSub = SUBJECTS.find((s) => s.id === activeSubject);
-            const docId = `${selectedStudent}_${selectedDate}`;
-            const photos = submissions[docId]?.subjects?.[activeSubject] || [];
-            const isRequired = isSubjectRequiredOnDate(selectedStudent, activeSubject, selectedDate);
-            const currentFreq = getSubjectFrequency(selectedStudent, activeSubject);
-
-            return (
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-bold text-slate-900">
-                        [{selectedDate.replace('-', '/')}] {currentSub.name} 숙제 제출
-                      </h3>
-                      <span
-                        className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
-                          isRequired
-                            ? 'bg-indigo-100 text-indigo-700'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {currentFreq === 'every2days' ? '이틀에 한 번 제출' : '매일 제출'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                      카메라로 직접 촬영하거나 앨범에서 여러 장을 한 번에 선택할 수 있습니다.
-                    </p>
-                  </div>
-
-                  <label className="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm px-5 py-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition active:scale-95">
-                    <Camera className="w-5 h-5" />
-                    <span>사진 찍기 / 여러 장 올리기</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => handlePhotoUpload(e, activeSubject)}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                {photos.length === 0 ? (
-                  <div className="py-14 text-center border-2 border-dashed border-slate-200 rounded-2xl mt-5 bg-slate-50/50">
-                    <ImageIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                    <p className="text-sm font-semibold text-slate-600">아직 제출된 {currentSub.name} 숙제 사진이 없습니다.</p>
-                    <p className="text-xs text-slate-400 mt-1">위 버튼을 눌러 숙제 사진을 업로드해주세요.</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
-                    {photos.map((photo, idx) => {
-                      const retention = getRetentionInfo(photo.uploadedAt);
-                      return (
-                        <div
-                          key={photo.id || idx}
-                          className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col"
-                        >
-                          <div
-                            onClick={() => setPreviewImage(photo)}
-                            className="relative h-56 bg-slate-900 cursor-zoom-in group overflow-hidden"
-                          >
-                            <img
-                              src={photo.url}
-                              alt={`${currentSub.name} 숙제 ${idx + 1}`}
-                              className="w-full h-full object-contain group-hover:scale-105 transition-transform"
-                            />
-                            <div className="absolute top-2.5 left-2.5 bg-black/70 text-white text-xs font-bold px-2.5 py-1 rounded-lg">
-                              #{idx + 1}
-                            </div>
-                            <div className="absolute bottom-2.5 right-2.5 bg-black/70 text-white text-[11px] px-2 py-1 rounded-lg flex items-center gap-1">
-                              <Eye className="w-3 h-3" /> 크게 보기
-                            </div>
-                          </div>
-
-                          <div className="p-3.5 bg-white flex-1 flex flex-col justify-between gap-3">
-                            <div>
-                              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                                <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                                <span>업로드: {formatExactTime(photo.uploadedAt)}</span>
-                              </div>
-                              <p className="text-[11px] text-rose-500 font-medium mt-1">
-                                ⏳ {retention.text} (5일 보관 정책)
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                              <button
-                                onClick={() => triggerOverwrite(activeSubject, idx)}
-                                className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                              >
-                                <RefreshCw className="w-3.5 h-3.5" />
-                                덮어씌우기
-                              </button>
-                              <button
-                                onClick={() => handleDeletePhoto(activeSubject, idx)}
-                                className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                삭제
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-        </main>
-      )}
-
-      {/* VIEW 3: 관리자 페이지 */}
-      {viewMode === 'admin' && (
-        <main className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
-          <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <UserCheck className="w-5 h-5 text-indigo-600" />
-                  학생별 숙제 해빗 트래커 (12/10 ~ 1/3)
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  날짜 칸을 클릭하면 해당 학생이 제출한 사진과 정확한 업로드 시각을 확인할 수 있습니다.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3 text-xs font-semibold">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded bg-emerald-500 inline-block"></span> 완료
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded bg-amber-400 inline-block"></span> 일부
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 rounded bg-slate-200 inline-block"></span> 대기
-                </span>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto pb-2">
-              <table className="w-full border-collapse text-center">
-                <thead>
-                  <tr>
-                    <th className="sticky left-0 z-10 bg-slate-100 text-slate-700 font-bold text-xs py-3 px-4 rounded-tl-xl border-b border-slate-200 min-w-[80px]">
-                      학생 이름
-                    </th>
-                    {TRACKER_DATES.map((d) => (
-                      <th
-                        key={d}
-                        className="bg-slate-50 text-slate-600 font-semibold text-[11px] py-2.5 px-2 border-b border-slate-200 min-w-[46px]"
-                      >
-                        {d.replace('-', '/')}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {STUDENTS.map((student) => (
-                    <tr key={student} className="border-b border-slate-100 hover:bg-slate-50/60">
-                      <td className="sticky left-0 z-10 bg-white font-bold text-sm text-slate-800 py-3 px-4 border-r border-slate-100">
-                        {student}
-                      </td>
-                      {TRACKER_DATES.map((d) => {
-                        const status = getStudentDayStatus(student, d);
-                        let cellBg = 'bg-slate-100 hover:bg-slate-200 text-slate-400';
-                        let label = '-';
-                        if (status === 'completed') {
-                          cellBg = 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm';
-                          label = '완료';
-                        } else if (status === 'partial') {
-                          cellBg = 'bg-amber-400 hover:bg-amber-500 text-white shadow-sm';
-                          label = '일부';
-                        }
-
-                        return (
-                          <td key={d} className="p-1.5">
-                            <button
-                              onClick={() => setAdminDetailCell({ student, date: d })}
-                              title={`${student} - ${d.replace('-', '/')} 상세 보기`}
-                              className={`w-9 h-9 rounded-lg text-[10px] font-bold transition-transform hover:scale-110 flex items-center justify-center mx-auto ${cellBg}`}
-                            >
-                              {label}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
-                <Settings className="w-5 h-5 text-indigo-600" />
-                학생별 · 영역별 숙제 제출 주기 설정
-              </h3>
-              <p className="text-xs text-slate-500 mb-4">
-                학생을 선택한 뒤, 네 가지 영역마다 매일 또는 이틀에 한 번 제출 주기를 개별 지정하세요.
-              </p>
-
-              <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1.5 rounded-xl mb-4">
-                {STUDENTS.map((st) => (
-                  <button
-                    key={st}
-                    onClick={() => setAdminFreqStudent(st)}
-                    className={`py-2 rounded-lg text-xs font-bold transition ${
-                      adminFreqStudent === st
-                        ? 'bg-white text-indigo-600 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
-
-              <div className="space-y-3">
-                {SUBJECTS.map((sub) => {
-                  const currentFreq = getSubjectFrequency(adminFreqStudent, sub.id);
-                  const updateStudentFreq = (freqValue) => {
-                    const prevStudentMap = adminConfig.studentSubjectFrequency?.[adminFreqStudent] || {};
-                    saveAdminSettings({
-                      ...adminConfig,
-                      studentSubjectFrequency: {
-                        ...(adminConfig.studentSubjectFrequency || {}),
-                        [adminFreqStudent]: {
-                          ...prevStudentMap,
-                          [sub.id]: freqValue
-                        }
-                      }
-                    });
-                  };
-
-                  return (
-                    <div
-                      key={sub.id}
-                      className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
-                          {adminFreqStudent}
-                        </span>
-                        <span className="font-bold text-sm text-slate-800">{sub.name}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-slate-200">
-                        <button
-                          onClick={() => updateStudentFreq('daily')}
-                          className={`px-3 py-1 rounded-md text-xs font-bold transition ${
-                            currentFreq === 'daily'
-                              ? 'bg-indigo-600 text-white'
-                              : 'text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          매일 제출
-                        </button>
-                        <button
-                          onClick={() => updateStudentFreq('every2days')}
-                          className={`px-3 py-1 rounded-md text-xs font-bold transition ${
-                            currentFreq === 'every2days'
-                              ? 'bg-indigo-600 text-white'
-                              : 'text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          이틀에 한 번
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col justify-between">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
-                  <Bell className="w-5 h-5 text-amber-500" />
-                  정기 숙제 독려 알람 발송 설정 (최대 2회)
-                </h3>
-                <p className="text-xs text-slate-500 mb-4">
-                  지정된 두 가지 시각에 모든 학생 화면에 숙제 제출 독려 알람을 정기적으로 발송합니다.
-                </p>
-
-                <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
-                    <span className="text-sm font-semibold text-slate-700">1차 발송 시각</span>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="time"
-                        value={adminConfig.regularAlarm?.time || '18:00'}
-                        onChange={(e) =>
-                          saveAdminSettings({
-                            ...adminConfig,
-                            regularAlarm: { ...adminConfig.regularAlarm, time: e.target.value }
-                          })
-                        }
-                        className="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-sm font-bold text-slate-800"
-                      />
-                      <button
-                        onClick={() =>
-                          saveAdminSettings({
-                            ...adminConfig,
-                            regularAlarm: {
-                              ...adminConfig.regularAlarm,
-                              enabled: !adminConfig.regularAlarm?.enabled
-                            }
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                          adminConfig.regularAlarm?.enabled
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-300 text-slate-700'
-                        }`}
-                      >
-                        {adminConfig.regularAlarm?.enabled ? 'ON' : 'OFF'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
-                    <span className="text-sm font-semibold text-slate-700">2차 발송 시각</span>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="time"
-                        value={adminConfig.regularAlarm?.time2 || '21:00'}
-                        onChange={(e) =>
-                          saveAdminSettings({
-                            ...adminConfig,
-                            regularAlarm: { ...adminConfig.regularAlarm, time2: e.target.value }
-                          })
-                        }
-                        className="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-sm font-bold text-slate-800"
-                      />
-                      <button
-                        onClick={() =>
-                          saveAdminSettings({
-                            ...adminConfig,
-                            regularAlarm: {
-                              ...adminConfig.regularAlarm,
-                              enabled2: !adminConfig.regularAlarm?.enabled2
-                            }
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                          adminConfig.regularAlarm?.enabled2
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-300 text-slate-700'
-                        }`}
-                      >
-                        {adminConfig.regularAlarm?.enabled2 ? 'ON' : 'OFF'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">공통 알람 문구</label>
-                    <input
-                      type="text"
-                      value={adminConfig.regularAlarm?.message || ''}
-                      onChange={(e) =>
-                        setAdminConfig({
-                          ...adminConfig,
-                          regularAlarm: { ...adminConfig.regularAlarm, message: e.target.value }
-                        })
-                      }
-                      onBlur={() => saveAdminSettings(adminConfig)}
-                      placeholder="예: 오늘의 영어 숙제를 제출할 시간입니다!"
-                      className="w-full border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-5 pt-4 border-t border-slate-100">
-                <p className="text-xs font-bold text-slate-700 mb-2">학생 비밀번호 초기화 (분실 시)</p>
-                <div className="flex flex-wrap gap-2">
-                  {STUDENTS.map((st) => (
-                    <button
-                      key={st}
-                      onClick={async () => {
-                        await setDoc(
-                          doc(db, 'artifacts', appId, 'public', 'data', 'student_profiles', st),
-                          { pin: '' },
-                          { merge: true }
-                        );
-                        showToast(`${st} 학생의 비밀번호가 초기화되었습니다.`, 'info');
-                      }}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 rounded-lg text-xs font-semibold transition"
-                    >
-                      {st} 초기화
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-          </div>
-        <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-  <h3 className="text-base font-bold text-slate-900 mb-3">관리자 비밀번호 변경</h3>
-  <div className="flex gap-2">
-    <input
-      type="password"
-      inputMode="numeric"
-      maxLength={4}
-      placeholder="새 4자리 숫자"
-      id="newAdminPinInput"
-      className="border border-slate-300 rounded-xl px-3.5 py-2 text-sm flex-1"
-    />
-    <button
-      type="button"
-      onClick={async () => {
-        const val = (document.getElementById('newAdminPinInput')?.value || '').replace(/\D/g, '');
-        if (val.length !== 4) {
-          alert('4자리 숫자를 입력해주세요.');
-          return;
-        }
-        try {
-          await setDoc(doc(db, 'settings', 'admin'), { pin: val }, { merge: true });
-          alert('관리자 비밀번호가 변경되었습니다.');
-          const el = document.getElementById('newAdminPinInput');
-          if (el) el.value = '';
-        } catch (e) {
-          alert('저장 중 오류가 발생했습니다.');
-        }
-      }}
-      className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
-    >
-      변경
-    </button>
-  </div>
-</section>
-</main>
-      )}
-
-      {/* MODAL 1: 4자리 비밀번호 생성 / 인증 모달 */}
-      {pinModal.open && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
-            <div className="flex justify-between items-center mb-4">
-              <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
-                <Lock className="w-5 h-5" />
-              </div>
-              <button
-                onClick={() => setPinModal({ open: false, type: '', target: null })}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <h3 className="text-lg font-bold text-slate-900">
-              {pinModal.type === 'create' && `${pinModal.target} 학생 비밀번호 생성`}
-              {pinModal.type === 'verify' && `${pinModal.target} 학생 비밀번호 입력`}
-              {pinModal.type === 'admin' && '관리자 페이지 인증'}
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 mb-5">
-              {pinModal.type === 'create' && '본인만 사용할 4자리 숫자 비밀번호를 새로 설정해주세요.'}
-              {pinModal.type === 'verify' && '본인이 설정한 4자리 숫자 비밀번호를 입력하세요.'}
-              {pinModal.type === 'admin' && '관리자 비밀번호 4자리를 입력하세요.'}
-            </p>
-
-            <form onSubmit={handlePinSubmit}>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                autoFocus
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value.replace(/\D/g, ''));
-                  setPinError('');
-                }}
-                placeholder="••••"
-                className="w-full text-center text-3xl tracking-[0.6em] font-bold py-3.5 bg-slate-50 border border-slate-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-indigo-600"
-              />
-              {pinError && <p className="text-xs text-rose-600 font-semibold mt-2 text-center">{pinError}</p>}
-
-              <button
-                type="submit"
-                className="w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 rounded-2xl shadow-sm transition"
-              >
-                {pinModal.type === 'create' ? '비밀번호 저장 및 입장' : '확인'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: 관리자 트래커 셀 상세 보기 모달 */}
-      {adminDetailCell && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  {adminDetailCell.student} 학생 - {adminDetailCell.date.replace('-', '월 ')}일 제출 상세
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 5일 보관 후 자동 폐기됩니다.</p>
-              </div>
-              <button
-                onClick={() => setAdminDetailCell(null)}
-                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-5">
-              {SUBJECTS.map((sub) => {
-                const docId = `${adminDetailCell.student}_${adminDetailCell.date}`;
-                const photos = submissions[docId]?.subjects?.[sub.id] || [];
-                const isReq = isSubjectRequiredOnDate(adminDetailCell.student, sub.id, adminDetailCell.date);
-
-                return (
-                  <div key={sub.id} className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900">{sub.name}</span>
-                        <span className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
-                          {isReq ? '필수 제출일' : '선택/격일'}
-                        </span>
-                      </div>
-                      <span
-                        className={`text-xs font-bold ${
-                          photos.length > 0 ? 'text-emerald-600' : 'text-slate-400'
-                        }`}
-                      >
-                        {photos.length > 0 ? `${photos.length}장 제출됨` : '미제출'}
-                      </span>
-                    </div>
-
-                    {photos.length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        {photos.map((p, idx) => (
-                          <div
-                            key={p.id || idx}
-                            onClick={() => setPreviewImage(p)}
-                            className="bg-white border border-slate-200 rounded-xl overflow-hidden cursor-zoom-in group"
-                          >
-                            <img src={p.url} alt="" className="w-full h-28 object-cover group-hover:opacity-90" />
-                            <div className="p-2 text-[10px] text-slate-600 font-medium bg-white">
-                              ⏰ {formatExactTime(p.uploadedAt)}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 3: 사진 원본 확대 보기 모달 */}
-      {previewImage && (
-        <div
-          onClick={() => setPreviewImage(null)}
-          className="fixed inset-0 bg-black/85 z-50 flex flex-col items-center justify-center p-4 cursor-zoom-out"
-        >
-          <img
-            src={previewImage.url}
-            alt="숙제 확대 보기"
-            className="max-w-full max-h-[80vh] rounded-xl shadow-2xl object-contain"
-          />
-          <div className="mt-4 bg-white/10 backdrop-blur-md text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-3">
-            <span>제출 시각: {formatExactTime(previewImage.uploadedAt)}</span>
-            <span>•</span>
-            <span>{getRetentionInfo(previewImage.uploadedAt).text}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
