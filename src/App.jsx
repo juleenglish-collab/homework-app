@@ -114,7 +114,8 @@ export default function App() {
       time: '18:00',
       enabled2: true,
       time2: '21:00',
-      message: '오늘의 영어 숙제를 제출할 시간입니다!'
+      message: '오늘의 영어 숙제를 제출할 시간입니다!',
+      message2: '오늘 숙제 제출 마감 전 한 번 더 확인해주세요!'
     }
   });
 
@@ -217,7 +218,15 @@ export default function App() {
             ...prev,
             ...docData,
             adminPin: resolvedPin,
-            pin: resolvedPin
+            pin: resolvedPin,
+            regularAlarm: {
+              ...prev.regularAlarm,
+              ...(docData.regularAlarm || {}),
+              message2:
+                docData.regularAlarm?.message2 ??
+                prev.regularAlarm?.message2 ??
+                '오늘 숙제 제출 마감 전 한 번 더 확인해주세요!'
+            }
           }));
         }
       },
@@ -248,11 +257,14 @@ export default function App() {
           const orderLabel = isFirstAlarmMatch && isSecondAlarmMatch
             ? '정기'
             : isFirstAlarmMatch
-            ? '1차 정기'
-            : '2차 정기';
+            ? '1차'
+            : '2차';
+          const alarmText = isFirstAlarmMatch
+            ? (adminConfig.regularAlarm.message || '숙제를 제출할 시간입니다!')
+            : (adminConfig.regularAlarm.message2 || adminConfig.regularAlarm.message || '숙제를 제출할 시간입니다!');
           setActiveAlarmBanner({
             title: `📢 ${orderLabel} 숙제 제출 알람 (${currentHHMM})`,
-            message: adminConfig.regularAlarm.message || '숙제를 제출할 시간입니다!'
+            message: alarmText
           });
         }
         if (selectedStudent && profiles[selectedStudent]?.personalAlarm?.enabled) {
@@ -294,7 +306,9 @@ export default function App() {
     const record = submissions[docId];
     const requiredSubjects = SUBJECTS.filter((s) => isSubjectRequiredOnDate(studentName, s.id, dateStr));
 
-    if (!record || !record.subjects) return 'waiting';
+    if (!record || !record.subjects) {
+      return requiredSubjects.length > 0 ? 'unsubmitted' : 'waiting';
+    }
 
     let submittedCount = 0;
     requiredSubjects.forEach((sub) => {
@@ -311,7 +325,7 @@ export default function App() {
     if (submittedCount > 0 || anySubmitted) {
       return 'partial';
     }
-    return 'waiting';
+    return requiredSubjects.length > 0 ? 'unsubmitted' : 'waiting';
   };
 
   const handleStudentClick = (studentName) => {
@@ -524,6 +538,13 @@ export default function App() {
         </span>
       );
     }
+    if (status === 'unsubmitted') {
+      return (
+        <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-rose-500 text-white shadow-2xs">
+          미제출
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-slate-600 text-white">
         제출 대기중
@@ -656,6 +677,8 @@ export default function App() {
                   ? 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'
                   : status === 'partial'
                   ? 'bg-amber-50/70 border-amber-200 hover:border-amber-400'
+                  : status === 'unsubmitted'
+                  ? 'bg-rose-50/70 border-rose-200 hover:border-rose-400'
                   : 'bg-slate-100/80 border-slate-200 hover:border-slate-400';
 
               return (
@@ -935,19 +958,22 @@ export default function App() {
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <UserCheck className="w-5 h-5 text-indigo-600" />
-                  학생별 숙제 해빗 트래커 (12/10 ~ 1/3)
+                  학생별 숙제 제출 현황 (12/10 ~ 1/3)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   날짜 칸을 클릭하면 해당 학생이 제출한 사진과 정확한 업로드 시각을 확인할 수 있습니다.
                 </p>
               </div>
 
-              <div className="flex items-center gap-3 text-xs font-semibold">
+              <div className="flex items-center gap-3 text-xs font-semibold flex-wrap">
                 <span className="flex items-center gap-1.5">
                   <span className="w-3.5 h-3.5 rounded bg-emerald-500 inline-block"></span> 완료
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-3.5 h-3.5 rounded bg-amber-400 inline-block"></span> 일부
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-rose-500 inline-block"></span> 미제출
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-3.5 h-3.5 rounded bg-slate-200 inline-block"></span> 대기
@@ -988,6 +1014,9 @@ export default function App() {
                         } else if (status === 'partial') {
                           cellBg = 'bg-amber-400 hover:bg-amber-500 text-white shadow-sm';
                           label = '일부';
+                        } else if (status === 'unsubmitted') {
+                          cellBg = 'bg-rose-500 hover:bg-rose-600 text-white shadow-sm';
+                          label = '미제출';
                         }
 
                         return (
@@ -1095,14 +1124,14 @@ export default function App() {
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
                   <Bell className="w-5 h-5 text-amber-500" />
-                  정기 숙제 독려 알람 발송 설정 (최대 2회)
+                  숙제 알람 발송 설정 (최대 2회)
                 </h3>
                 <p className="text-xs text-slate-500 mb-4">
-                  지정된 두 가지 시각에 모든 학생 화면에 숙제 제출 독려 알람을 정기적으로 발송합니다.
+                  지정된 두 가지 시각과 문구에 맞춰 모든 학생 화면에 숙제 제출 독려 알람을 발송합니다.
                 </p>
 
                 <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-slate-700">1차 발송 시각</span>
                     <div className="flex items-center gap-2">
                       <input
@@ -1137,7 +1166,24 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                  <div className="pb-2.5 border-b border-slate-200/80">
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">1차 알람 문구</label>
+                    <input
+                      type="text"
+                      value={adminConfig.regularAlarm?.message || ''}
+                      onChange={(e) =>
+                        setAdminConfig({
+                          ...adminConfig,
+                          regularAlarm: { ...adminConfig.regularAlarm, message: e.target.value }
+                        })
+                      }
+                      onBlur={() => saveAdminSettings(adminConfig)}
+                      placeholder="예: 오늘의 영어 숙제를 제출할 시간입니다!"
+                      className="w-full border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs text-slate-800"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-slate-700">2차 발송 시각</span>
                     <div className="flex items-center gap-2">
                       <input
@@ -1173,18 +1219,18 @@ export default function App() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">공통 알람 문구</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">2차 알람 문구</label>
                     <input
                       type="text"
-                      value={adminConfig.regularAlarm?.message || ''}
+                      value={adminConfig.regularAlarm?.message2 || ''}
                       onChange={(e) =>
                         setAdminConfig({
                           ...adminConfig,
-                          regularAlarm: { ...adminConfig.regularAlarm, message: e.target.value }
+                          regularAlarm: { ...adminConfig.regularAlarm, message2: e.target.value }
                         })
                       }
                       onBlur={() => saveAdminSettings(adminConfig)}
-                      placeholder="예: 오늘의 영어 숙제를 제출할 시간입니다!"
+                      placeholder="예: 오늘 숙제 제출 마감 전 한 번 더 확인해주세요!"
                       className="w-full border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs text-slate-800"
                     />
                   </div>
