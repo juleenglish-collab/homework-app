@@ -1282,4 +1282,142 @@ export default function App() {
       {/* MODAL 1: 4자리 비밀번호 생성 / 인증 모달 */}
       {pinModal.open && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+            <div className="flex justify-between items-center mb-4">
+              <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
+                <Lock className="w-5 h-5" />
+              </div>
+              <button
+                onClick={() => setPinModal({ open: false, type: '', target: null })}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <h3 className="text-lg font-bold text-slate-900">
+              {pinModal.type === 'create' && `${pinModal.target} 학생 비밀번호 생성`}
+              {pinModal.type === 'verify' && `${pinModal.target} 학생 비밀번호 입력`}
+              {pinModal.type === 'admin' && '관리자 페이지 인증'}
+            </h3>
+            <p className="text-xs text-slate-500 mt-1 mb-5">
+              {pinModal.type === 'create' && '본인만 사용할 4자리 숫자 비밀번호를 새로 설정해주세요.'}
+              {pinModal.type === 'verify' && '본인이 설정한 4자리 숫자 비밀번호를 입력하세요.'}
+              {pinModal.type === 'admin' && '관리자 비밀번호 4자리를 입력하세요.'}
+            </p>
+
+            <form onSubmit={handlePinSubmit}>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                autoFocus
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value.replace(/\D/g, ''));
+                  setPinError('');
+                }}
+                placeholder="••••"
+                className="w-full text-center text-3xl tracking-[0.6em] font-bold py-3.5 bg-slate-50 border border-slate-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+              {pinError && <p className="text-xs text-rose-600 font-semibold mt-2 text-center">{pinError}</p>}
+
+              <button
+                type="submit"
+                className="w-full mt-5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 rounded-2xl shadow-sm transition"
+              >
+                {pinModal.type === 'create' ? '비밀번호 저장 및 입장' : '확인'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: 관리자 트래커 셀 상세 보기 모달 */}
+      {adminDetailCell && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  {adminDetailCell.student} 학생 - {adminDetailCell.date.replace('-', '월 ')}일 제출 상세
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 5일 보관 후 자동 폐기됩니다.</p>
+              </div>
+              <button
+                onClick={() => setAdminDetailCell(null)}
+                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {SUBJECTS.map((sub) => {
+                const docId = `${adminDetailCell.student}_${adminDetailCell.date}`;
+                const photos = submissions[docId]?.subjects?.[sub.id] || [];
+                const isReq = isSubjectRequiredOnDate(adminDetailCell.student, sub.id, adminDetailCell.date);
+
+                return (
+                  <div key={sub.id} className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-slate-900">{sub.name}</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                          {isReq ? '필수 제출일' : '선택/격일'}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-xs font-bold ${
+                          photos.length > 0 ? 'text-emerald-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {photos.length > 0 ? `${photos.length}장 제출됨` : '미제출'}
+                      </span>
+                    </div>
+
+                    {photos.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {photos.map((p, idx) => (
+                          <div
+                            key={p.id || idx}
+                            onClick={() => setPreviewImage(p)}
+                            className="bg-white border border-slate-200 rounded-xl overflow-hidden cursor-zoom-in group"
+                          >
+                            <img src={p.url} alt="" className="w-full h-28 object-cover group-hover:opacity-90" />
+                            <div className="p-2 text-[10px] text-slate-600 font-medium bg-white">
+                              {formatExactTime(p.uploadedAt)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: 사진 원본 확대 보기 모달 */}
+      {previewImage && (
+        <div
+          onClick={() => setPreviewImage(null)}
+          className="fixed inset-0 bg-black/85 z-50 flex flex-col items-center justify-center p-4 cursor-zoom-out"
+        >
+          <img
+            src={previewImage.url}
+            alt="숙제 확대 보기"
+            className="max-w-full max-h-[80vh] rounded-xl shadow-2xl object-contain"
+          />
+          <div className="mt-4 bg-white/10 backdrop-blur-md text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-3">
+            <span>제출 시각: {formatExactTime(previewImage.uploadedAt)}</span>
+            <span>·</span>
+            <span>{getRetentionInfo(previewImage.uploadedAt).text}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
