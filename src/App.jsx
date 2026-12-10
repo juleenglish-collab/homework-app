@@ -343,3 +343,943 @@ export default function App() {
         setViewMode('student');
         setPinModal({ open: false, type: '', target: null });
         showToast(`${pinModal.target} 학생의 4자리 비밀번호가 설정되었습니다!`, 'success');
+      } catch (err) {
+        setPinError('저장 중 오류가 발생했습니다.');
+      }
+    } else if (pinModal.type === 'verify') {
+      const savedPin = profiles[pinModal.target]?.pin;
+      if (pinInput === savedPin) {
+        setSelectedStudent(pinModal.target);
+        setViewMode('student');
+        setPinModal({ open: false, type: '', target: null });
+      } else {
+        setPinError('비밀번호가 일치하지 않습니다.');
+      }
+    } else if (pinModal.type === 'admin') {
+      const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000');
+      if (String(pinInput) === expectedAdminPin) {
+        setViewMode('admin');
+        setPinModal({ open: false, type: '', target: null });
+      } else {
+        setPinError('관리자 비밀번호가 일치하지 않습니다.');
+      }
+    }
+  };
+
+  const handlePhotoUpload = async (e, subjectId) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !selectedStudent || !user) return;
+
+    showToast('사진을 처리하고 업로드하는 중입니다...', 'info');
+    try {
+      const newPhotos = [];
+      for (const file of files) {
+        const compressedDataUrl = await compressImage(file);
+        newPhotos.push({
+          id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          url: compressedDataUrl,
+          uploadedAt: Date.now(),
+          fileName: file.name
+        });
+      }
+
+      const docId = `${selectedStudent}_${selectedDate}`;
+      const existingDoc = submissions[docId] || { student: selectedStudent, date: selectedDate, subjects: {} };
+      const existingPhotos = existingDoc.subjects?.[subjectId] || [];
+
+      const updatedSubjects = {
+        ...(existingDoc.subjects || {}),
+        [subjectId]: [...existingPhotos, ...newPhotos]
+      };
+
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
+        student: selectedStudent,
+        date: selectedDate,
+        subjects: updatedSubjects,
+        lastUpdated: Date.now()
+      }, { merge: true });
+
+      showToast(`${files.length}장의 사진이 제출되었습니다!`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('사진 업로드 중 오류가 발생했습니다.', 'error');
+    }
+    e.target.value = '';
+  };
+
+  const handleDeletePhoto = async (subjectId, photoIndex) => {
+    if (!selectedStudent || !user) return;
+    const docId = `${selectedStudent}_${selectedDate}`;
+    const existingDoc = submissions[docId];
+    if (!existingDoc) return;
+
+    const updatedList = [...(existingDoc.subjects[subjectId] || [])];
+    updatedList.splice(photoIndex, 1);
+
+    try {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
+        [`subjects.${subjectId}`]: updatedList,
+        lastUpdated: Date.now()
+      });
+      showToast('사진이 삭제되었습니다.', 'info');
+    } catch (err) {
+      showToast('삭제 중 오류가 발생했습니다.', 'error');
+    }
+  };
+
+  const triggerOverwrite = (subjectId, photoIndex) => {
+    setOverwriteTarget({ subjectId, photoIndex });
+    if (overwriteInputRef.current) {
+      overwriteInputRef.current.click();
+    }
+  };
+
+  const handleOverwriteFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !overwriteTarget || !selectedStudent) return;
+
+    try {
+      const compressedDataUrl = await compressImage(file);
+      const docId = `${selectedStudent}_${selectedDate}`;
+      const existingDoc = submissions[docId];
+      const updatedList = [...(existingDoc.subjects[overwriteTarget.subjectId] || [])];
+
+      updatedList[overwriteTarget.photoIndex] = {
+        id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+        url: compressedDataUrl,
+        uploadedAt: Date.now(),
+        fileName: file.name
+      };
+
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
+        [`subjects.${overwriteTarget.subjectId}`]: updatedList,
+        lastUpdated: Date.now()
+      });
+
+      showToast('사진이 새로운 이미지로 덮어씌워졌습니다!', 'success');
+    } catch (err) {
+      showToast('덮어쓰기 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setOverwriteTarget(null);
+      e.target.value = '';
+    }
+  };
+
+  const savePersonalAlarm = async (enabled, time) => {
+    if (!selectedStudent || !user) return;
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'student_profiles', selectedStudent), {
+        personalAlarm: { enabled, time }
+      }, { merge: true });
+      showToast(enabled ? `개인 알람이 ${time}으로 설정되었습니다.` : '개인 알람이 해제되었습니다.', 'success');
+    } catch (err) {
+      showToast('알람 설정 저장 실패', 'error');
+    }
+  };
+
+  const saveAdminSettings = async (newConfig) => {
+    if (!user) return;
+    try {
+      const normalizedConfig = {
+        ...newConfig,
+        adminPin: String(newConfig.adminPin ?? newConfig.pin ?? '0000'),
+        pin: String(newConfig.adminPin ?? newConfig.pin ?? '0000')
+      };
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_settings', 'config'), normalizedConfig, { merge: true });
+      setAdminConfig(normalizedConfig);
+      showToast('관리자 설정이 저장되었습니다.', 'success');
+    } catch (err) {
+      showToast('설정 저장 실패', 'error');
+    }
+  };
+
+  const handleAdminPinChange = async () => {
+    const cleaned = newAdminPin.replace(/\D/g, '');
+    if (cleaned.length !== 4) {
+      showToast('관리자 비밀번호는 숫자 4자리로 입력해주세요.', 'error');
+      return;
+    }
+    const updatedConfig = {
+      ...adminConfig,
+      adminPin: cleaned,
+      pin: cleaned
+    };
+    await saveAdminSettings(updatedConfig);
+    setNewAdminPin('');
+    showToast(`관리자 비밀번호가 (${cleaned})로 변경되었습니다!`, 'success');
+  };
+
+  const renderStatusBadge = (status) => {
+    if (status === 'completed') {
+      return (
+        <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-emerald-600 text-white shadow-2xs">
+          제출 완료
+        </span>
+      );
+    }
+    if (status === 'partial') {
+      return (
+        <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-amber-400 text-slate-900 shadow-2xs">
+          일부 제출
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-slate-600 text-white">
+        제출 대기중
+      </span>
+    );
+  };
+
+  // ==========================================
+  // 5. 화면 렌더링
+  // ==========================================
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans pb-16">
+      <input
+        type="file"
+        accept="image/*"
+        ref={overwriteInputRef}
+        onChange={handleOverwriteFileChange}
+        className="hidden"
+      />
+
+      {activeAlarmBanner && (
+        <div className="bg-indigo-600 text-white px-4 py-3 shadow-lg sticky top-0 z-50 flex items-center justify-between animate-bounce">
+          <div className="flex items-center gap-3">
+            <Bell className="w-6 h-6 text-amber-300 shrink-0" />
+            <div>
+              <p className="font-bold text-sm">{activeAlarmBanner.title}</p>
+              <p className="text-xs text-indigo-100">{activeAlarmBanner.message}</p>
+            </div>
+          </div>
+          <button
+            onClick={() => setActiveAlarmBanner(null)}
+            className="p-1.5 bg-indigo-500 hover:bg-indigo-400 rounded-lg text-xs font-semibold"
+          >
+            확인
+          </button>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2.5 text-sm transition-all">
+          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{toast.msg}</span>
+        </div>
+      )}
+
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div
+            onClick={() => { setViewMode('home'); setSelectedStudent(null); }}
+            className="flex items-center gap-2.5 cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm group-hover:bg-indigo-700 transition">
+              HW
+            </div>
+            <div>
+              <h1 className="font-bold text-lg text-slate-900 leading-tight">스마트 숙제 체크</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {viewMode !== 'home' && (
+              <button
+                onClick={() => { setViewMode('home'); setSelectedStudent(null); }}
+                className="px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg flex items-center gap-1 transition"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                학생 선택으로
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setPinInput('');
+                setPinError('');
+                setPinModal({ open: true, type: 'admin', target: null });
+              }}
+              className={`px-3.5 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition ${
+                viewMode === 'admin'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              관리자
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* VIEW 1: 메인 홈 */}
+      {viewMode === 'home' && (
+        <main className="max-w-3xl mx-auto px-4 pt-6">
+          <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 mb-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                <Calendar className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-bold text-slate-800 text-sm">제출 현황 조회 기준일</h2>
+                <p className="text-xs text-slate-500">날짜를 변경해 학생별 제출 상태를 확인하세요</p>
+              </div>
+            </div>
+
+            <select
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              {TRACKER_DATES.map((d) => (
+                <option key={d} value={d}>
+                  {d.replace('-', '월 ')}일
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mb-3.5 flex items-center justify-between">
+            <h3 className="font-bold text-slate-800 text-base">학생 선택</h3>
+            <span className="text-xs text-slate-500 flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5" /> 사진 5일 보관 후 자동 폐기
+            </span>
+          </div>
+
+          {/* 시안 3: 모던 타이포 & 은은한 컬러 (2x2 정사각형 카드) */}
+          <div className="grid grid-cols-2 gap-4 sm:gap-5 max-w-md mx-auto">
+            {STUDENTS.map((student) => {
+              const status = getStudentDayStatus(student, selectedDate);
+              const hasPin = Boolean(profiles[student]?.pin);
+
+              const cardStyle =
+                status === 'completed'
+                  ? 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'
+                  : status === 'partial'
+                  ? 'bg-amber-50/70 border-amber-200 hover:border-amber-400'
+                  : 'bg-slate-100/80 border-slate-200 hover:border-slate-400';
+
+              return (
+                <button
+                  type="button"
+                  key={student}
+                  onClick={() => handleStudentClick(student)}
+                  className={`aspect-square rounded-3xl p-4 sm:p-5 border-2 shadow-2xs hover:shadow-md transition-all cursor-pointer flex flex-col items-center justify-between text-center active:scale-95 ${cardStyle}`}
+                >
+                  <div className="w-full flex justify-end">
+                    {hasPin ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
+                        <Lock className="w-3 h-3" /> 잠금됨
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 font-semibold">
+                        <Unlock className="w-3 h-3" /> 미설정
+                      </span>
+                    )}
+                  </div>
+
+                  <h4 className="font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight my-auto">
+                    {student}
+                  </h4>
+
+                  <div className="pb-1">
+                    {renderStatusBadge(status)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-6 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-indigo-600 text-white rounded-xl shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-800">
+                  {(() => {
+                    const activeTimes = [];
+                    if (adminConfig.regularAlarm?.enabled && adminConfig.regularAlarm?.time) {
+                      activeTimes.push(`1차 ${adminConfig.regularAlarm.time}`);
+                    }
+                    if (adminConfig.regularAlarm?.enabled2 && adminConfig.regularAlarm?.time2) {
+                      activeTimes.push(`2차 ${adminConfig.regularAlarm.time2}`);
+                    }
+                    return activeTimes.length > 0
+                      ? `정기 숙제 알람 활성화 (매일 ${activeTimes.join(' / ')})`
+                      : '정기 숙제 알람 비활성화';
+                  })()}
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  학생 방에서 개인 맞춤 알람 시간도 추가로 설정할 수 있습니다.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveAlarmBanner({
+                title: '🔔 테스트 알람',
+                message: `${selectedStudent || '학생'}님, 숙제 제출 알람이 정상 작동 중입니다!`
+              })}
+              className="px-3 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-xl text-xs font-semibold hover:bg-indigo-50 shrink-0"
+            >
+              알람 테스트
+            </button>
+          </div>
+        </main>
+      )}
+
+      {/* VIEW 2: 학생 개인 숙제 제출 페이지 */}
+      {viewMode === 'student' && selectedStudent && (
+        <main className="max-w-4xl mx-auto px-4 pt-6">
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm mb-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-bold text-xl flex items-center justify-center">
+                  {selectedStudent[0]}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-xl font-bold text-slate-900">{selectedStudent} 학생 숙제방</h2>
+                    {renderStatusBadge(getStudentDayStatus(selectedStudent, selectedDate))}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (업로드 시각 자동 기록)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                <Calendar className="w-4 h-4 text-indigo-600 ml-1" />
+                <span className="text-xs font-semibold text-slate-600">제출 날짜 선택:</span>
+                <select
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="bg-white border border-slate-300 text-slate-800 text-sm font-bold rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {TRACKER_DATES.map((d) => (
+                    <option key={d} value={d}>
+                      {d.replace('-', '월 ')}일
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm">
+                <Bell className="w-4 h-4 text-amber-500" />
+                <span className="font-semibold text-slate-700">내 맞춤 숙제 알람 설정:</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  value={profiles[selectedStudent]?.personalAlarm?.time || '21:00'}
+                  onChange={(e) =>
+                    savePersonalAlarm(
+                      profiles[selectedStudent]?.personalAlarm?.enabled ?? true,
+                      e.target.value
+                    )
+                  }
+                  className="border border-slate-300 rounded-lg px-2.5 py-1 text-sm font-medium text-slate-700"
+                />
+                <button
+                  onClick={() =>
+                    savePersonalAlarm(
+                      !(profiles[selectedStudent]?.personalAlarm?.enabled),
+                      profiles[selectedStudent]?.personalAlarm?.time || '21:00'
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    profiles[selectedStudent]?.personalAlarm?.enabled
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {profiles[selectedStudent]?.personalAlarm?.enabled ? '알람 켜짐' : '알람 꺼짐'}
+                </button>
+                <button
+                  onClick={() => {
+                    setPinInput('');
+                    setPinError('');
+                    setPinModal({ open: true, type: 'create', target: selectedStudent });
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
+                >
+                  비밀번호 변경
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2 mb-6">
+            {SUBJECTS.map((sub) => {
+              const Icon = sub.icon;
+              const isSelected = activeSubject === sub.id;
+              const docId = `${selectedStudent}_${selectedDate}`;
+              const photos = submissions[docId]?.subjects?.[sub.id] || [];
+              const isRequired = isSubjectRequiredOnDate(selectedStudent, sub.id, selectedDate);
+
+              return (
+                <button
+                  key={sub.id}
+                  onClick={() => setActiveSubject(sub.id)}
+                  className={`p-3.5 rounded-2xl border text-left transition-all relative flex flex-col items-center sm:items-start gap-1.5 ${
+                    isSelected
+                      ? 'bg-white border-indigo-600 ring-2 ring-indigo-600/20 shadow-sm'
+                      : 'bg-white/70 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <div className={`p-2 rounded-xl ${sub.bg} ${sub.color}`}>
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    {photos.length > 0 && (
+                      <span className="px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-700 rounded-full">
+                        {photos.length}장
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1">
+                    <p className="font-bold text-sm text-slate-900">{sub.name}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {isRequired ? '오늘 필수 제출' : '선택/격일 과목'}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const currentSub = SUBJECTS.find((s) => s.id === activeSubject);
+            const docId = `${selectedStudent}_${selectedDate}`;
+            const photos = submissions[docId]?.subjects?.[activeSubject] || [];
+            const isRequired = isSubjectRequiredOnDate(selectedStudent, activeSubject, selectedDate);
+            const currentFreq = getSubjectFrequency(selectedStudent, activeSubject);
+
+            return (
+              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-lg font-bold text-slate-900">
+                        [{selectedDate.replace('-', '/')}] {currentSub.name} 숙제 제출
+                      </h3>
+                      <span
+                        className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                          isRequired
+                            ? 'bg-indigo-100 text-indigo-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {currentFreq === 'every2days' ? '이틀에 한 번 제출' : '매일 제출'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      카메라로 직접 촬영하거나 앨범에서 여러 장을 한 번에 선택할 수 있습니다.
+                    </p>
+                  </div>
+
+                  <label className="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm px-5 py-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition active:scale-95">
+                    <Camera className="w-5 h-5" />
+                    <span>사진 찍기 / 여러 장 올리기</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) => handlePhotoUpload(e, activeSubject)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {photos.length === 0 ? (
+                  <div className="py-14 text-center border-2 border-dashed border-slate-200 rounded-2xl mt-5 bg-slate-50/50">
+                    <ImageIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+                    <p className="text-sm font-semibold text-slate-600">아직 제출된 {currentSub.name} 숙제 사진이 없습니다.</p>
+                    <p className="text-xs text-slate-400 mt-1">위 버튼을 눌러 숙제 사진을 업로드해주세요.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
+                    {photos.map((photo, idx) => {
+                      const retention = getRetentionInfo(photo.uploadedAt);
+                      return (
+                        <div
+                          key={photo.id || idx}
+                          className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col"
+                        >
+                          <div
+                            onClick={() => setPreviewImage(photo)}
+                            className="relative h-56 bg-slate-900 cursor-zoom-in group overflow-hidden"
+                          >
+                            <img
+                              src={photo.url}
+                              alt={`${currentSub.name} 숙제 ${idx + 1}`}
+                              className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                            />
+                            <div className="absolute top-2.5 left-2.5 bg-black/70 text-white text-xs font-bold px-2.5 py-1 rounded-lg">
+                              #{idx + 1}
+                            </div>
+                            <div className="absolute bottom-2.5 right-2.5 bg-black/70 text-white text-[11px] px-2 py-1 rounded-lg flex items-center gap-1">
+                              <Eye className="w-3 h-3" /> 크게 보기
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 bg-white flex-1 flex flex-col justify-between gap-3">
+                            <div>
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                                <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>업로드: {formatExactTime(photo.uploadedAt)}</span>
+                              </div>
+                              <p className="text-[11px] text-rose-500 font-medium mt-1">
+                                {retention.text} (5일 보관 정책)
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                              <button
+                                onClick={() => triggerOverwrite(activeSubject, idx)}
+                                className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                덮어씌우기
+                              </button>
+                              <button
+                                onClick={() => handleDeletePhoto(activeSubject, idx)}
+                                className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                삭제
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </main>
+      )}
+
+      {/* VIEW 3: 관리자 페이지 */}
+      {viewMode === 'admin' && (
+        <main className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
+          <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-indigo-600" />
+                  학생별 숙제 해빗 트래커 (12/10 ~ 1/3)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  날짜 칸을 클릭하면 해당 학생이 제출한 사진과 정확한 업로드 시각을 확인할 수 있습니다.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-emerald-500 inline-block"></span> 완료
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-amber-400 inline-block"></span> 일부
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-slate-200 inline-block"></span> 대기
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto pb-2">
+              <table className="w-full border-collapse text-center">
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-slate-100 text-slate-700 font-bold text-xs py-3 px-4 rounded-tl-xl border-b border-slate-200 min-w-[80px]">
+                      학생 이름
+                    </th>
+                    {TRACKER_DATES.map((d) => (
+                      <th
+                        key={d}
+                        className="bg-slate-50 text-slate-600 font-semibold text-[11px] py-2.5 px-2 border-b border-slate-200 min-w-[46px]"
+                      >
+                        {d.replace('-', '/')}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {STUDENTS.map((student) => (
+                    <tr key={student} className="border-b border-slate-100 hover:bg-slate-50/60">
+                      <td className="sticky left-0 z-10 bg-white font-bold text-sm text-slate-800 py-3 px-4 border-r border-slate-100">
+                        {student}
+                      </td>
+                      {TRACKER_DATES.map((d) => {
+                        const status = getStudentDayStatus(student, d);
+                        let cellBg = 'bg-slate-100 hover:bg-slate-200 text-slate-400';
+                        let label = '-';
+                        if (status === 'completed') {
+                          cellBg = 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm';
+                          label = '완료';
+                        } else if (status === 'partial') {
+                          cellBg = 'bg-amber-400 hover:bg-amber-500 text-white shadow-sm';
+                          label = '일부';
+                        }
+
+                        return (
+                          <td key={d} className="p-1.5">
+                            <button
+                              onClick={() => setAdminDetailCell({ student, date: d })}
+                              title={`${student} - ${d.replace('-', '/')} 상세 보기`}
+                              className={`w-9 h-9 rounded-lg text-[10px] font-bold transition-transform hover:scale-110 flex items-center justify-center mx-auto ${cellBg}`}
+                            >
+                              {label}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+                <Settings className="w-5 h-5 text-indigo-600" />
+                학생별 · 영역별 숙제 제출 주기 설정
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                학생을 선택한 뒤, 네 가지 영역마다 매일 또는 이틀에 한 번 제출 주기를 개별 지정하세요.
+              </p>
+
+              <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1.5 rounded-xl mb-4">
+                {STUDENTS.map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setAdminFreqStudent(st)}
+                    className={`py-2 rounded-lg text-xs font-bold transition ${
+                      adminFreqStudent === st
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                {SUBJECTS.map((sub) => {
+                  const currentFreq = getSubjectFrequency(adminFreqStudent, sub.id);
+                  const updateStudentFreq = (freqValue) => {
+                    const prevStudentMap = adminConfig.studentSubjectFrequency?.[adminFreqStudent] || {};
+                    saveAdminSettings({
+                      ...adminConfig,
+                      studentSubjectFrequency: {
+                        ...(adminConfig.studentSubjectFrequency || {}),
+                        [adminFreqStudent]: {
+                          ...prevStudentMap,
+                          [sub.id]: freqValue
+                        }
+                      }
+                    });
+                  };
+
+                  return (
+                    <div
+                      key={sub.id}
+                      className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
+                          {adminFreqStudent}
+                        </span>
+                        <span className="font-bold text-sm text-slate-800">{sub.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-slate-200">
+                        <button
+                          onClick={() => updateStudentFreq('daily')}
+                          className={`px-3 py-1 rounded-md text-xs font-bold transition ${
+                            currentFreq === 'daily'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          매일 제출
+                        </button>
+                        <button
+                          onClick={() => updateStudentFreq('every2days')}
+                          className={`px-3 py-1 rounded-md text-xs font-bold transition ${
+                            currentFreq === 'every2days'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          이틀에 한 번
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+                  <Bell className="w-5 h-5 text-amber-500" />
+                  정기 숙제 독려 알람 발송 설정 (최대 2회)
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  지정된 두 가지 시각에 모든 학생 화면에 숙제 제출 독려 알람을 정기적으로 발송합니다.
+                </p>
+
+                <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                    <span className="text-sm font-semibold text-slate-700">1차 발송 시각</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="time"
+                        value={adminConfig.regularAlarm?.time || '18:00'}
+                        onChange={(e) =>
+                          saveAdminSettings({
+                            ...adminConfig,
+                            regularAlarm: { ...adminConfig.regularAlarm, time: e.target.value }
+                          })
+                        }
+                        className="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-sm font-bold text-slate-800"
+                      />
+                      <button
+                        onClick={() =>
+                          saveAdminSettings({
+                            ...adminConfig,
+                            regularAlarm: {
+                              ...adminConfig.regularAlarm,
+                              enabled: !adminConfig.regularAlarm?.enabled
+                            }
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                          adminConfig.regularAlarm?.enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-300 text-slate-700'
+                        }`}
+                      >
+                        {adminConfig.regularAlarm?.enabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                    <span className="text-sm font-semibold text-slate-700">2차 발송 시각</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="time"
+                        value={adminConfig.regularAlarm?.time2 || '21:00'}
+                        onChange={(e) =>
+                          saveAdminSettings({
+                            ...adminConfig,
+                            regularAlarm: { ...adminConfig.regularAlarm, time2: e.target.value }
+                          })
+                        }
+                        className="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-sm font-bold text-slate-800"
+                      />
+                      <button
+                        onClick={() =>
+                          saveAdminSettings({
+                            ...adminConfig,
+                            regularAlarm: {
+                              ...adminConfig.regularAlarm,
+                              enabled2: !adminConfig.regularAlarm?.enabled2
+                            }
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                          adminConfig.regularAlarm?.enabled2
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-300 text-slate-700'
+                        }`}
+                      >
+                        {adminConfig.regularAlarm?.enabled2 ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">공통 알람 문구</label>
+                    <input
+                      type="text"
+                      value={adminConfig.regularAlarm?.message || ''}
+                      onChange={(e) =>
+                        setAdminConfig({
+                          ...adminConfig,
+                          regularAlarm: { ...adminConfig.regularAlarm, message: e.target.value }
+                        })
+                      }
+                      onBlur={() => saveAdminSettings(adminConfig)}
+                      placeholder="예: 오늘의 영어 숙제를 제출할 시간입니다!"
+                      className="w-full border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs text-slate-800"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 pt-4 border-t border-slate-100">
+                <p className="text-xs font-bold text-slate-700 mb-2">학생 비밀번호 초기화 (분실 시)</p>
+                <div className="flex flex-wrap gap-2">
+                  {STUDENTS.map((st) => (
+                    <button
+                      key={st}
+                      onClick={async () => {
+                        await setDoc(
+                          doc(db, 'artifacts', appId, 'public', 'data', 'student_profiles', st),
+                          { pin: '' },
+                          { merge: true }
+                        );
+                        showToast(`${st} 학생의 비밀번호가 초기화되었습니다.`, 'info');
+                      }}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 rounded-lg text-xs font-semibold transition"
+                    >
+                      {st} 초기화
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900 mb-1">관리자 비밀번호 변경</h3>
+            <p className="text-xs text-slate-500 mb-3">
+              현재 설정된 관리자 비밀번호를 새 숫자 4자리로 변경합니다.
+            </p>
+            <div className="flex gap-2 max-w-sm">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={newAdminPin}
+                onChange={(e) => setNewAdminPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="새 4자리 숫자"
+                className="border border-slate-300 rounded-xl px-3.5 py-2 text-sm flex-1 font-bold tracking-widest"
+              />
+              <button
+                type="button"
+                onClick={handleAdminPinChange}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition"
+              >
+                변경
+              </button>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* MODAL 1: 4자리 비밀번호 생성 / 인증 모달 */}
+      {pinModal.open && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow
