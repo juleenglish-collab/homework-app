@@ -579,7 +579,7 @@ export default function App() {
               HW
             </div>
             <div>
-              <h1 className="font-bold text-lg text-slate-900 leading-tight">스마트 숙제 체크</h1>
+              <h1 className="font-bold text-lg text-slate-900 leading-tight">숙제 체크</h1>
             </div>
           </div>
 
@@ -621,8 +621,7 @@ export default function App() {
                 <Calendar className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="font-bold text-slate-800 text-sm">제출 현황 조회 기준일</h2>
-                <p className="text-xs text-slate-500">날짜를 변경해 학생별 제출 상태를 확인하세요</p>
+                <h2 className="font-bold text-slate-800 text-sm">제출 현황 조회</h2>
               </div>
             </div>
 
@@ -688,42 +687,6 @@ export default function App() {
                 </button>
               );
             })}
-          </div>
-
-          <div className="mt-6 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-600 text-white rounded-xl shrink-0">
-                <Bell className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-slate-800">
-                  {(() => {
-                    const activeTimes = [];
-                    if (adminConfig.regularAlarm?.enabled && adminConfig.regularAlarm?.time) {
-                      activeTimes.push(`1차 ${adminConfig.regularAlarm.time}`);
-                    }
-                    if (adminConfig.regularAlarm?.enabled2 && adminConfig.regularAlarm?.time2) {
-                      activeTimes.push(`2차 ${adminConfig.regularAlarm.time2}`);
-                    }
-                    return activeTimes.length > 0
-                      ? `정기 숙제 알람 활성화 (매일 ${activeTimes.join(' / ')})`
-                      : '정기 숙제 알람 비활성화';
-                  })()}
-                </p>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  학생 방에서 개인 맞춤 알람 시간도 추가로 설정할 수 있습니다.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setActiveAlarmBanner({
-                title: '🔔 테스트 알람',
-                message: `${selectedStudent || '학생'}님, 숙제 제출 알람이 정상 작동 중입니다!`
-              })}
-              className="px-3 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-xl text-xs font-semibold hover:bg-indigo-50 shrink-0"
-            >
-              알람 테스트
-            </button>
           </div>
         </main>
       )}
