@@ -342,4 +342,4 @@ export default function App() {
         setSelectedStudent(pinModal.target);
         setViewMode('student');
         setPinModal({ open: false, type: '', target: null });
-        showToast(`${pinModal.target} 학생의 4자리 비밀번호가 설정되었습니다!`, 'success
+        showToast(`${pinModal.target} 학생의 4자리 비밀번호가 설정되었습니다!`, 'success');
