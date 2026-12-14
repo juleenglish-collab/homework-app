@@ -5,7 +5,7 @@ import { getFirestore, doc, setDoc, collection, onSnapshot, updateDoc } from 'fi
 import {
   BookOpen, Headphones, PenTool, FileText, Camera, Trash2, RefreshCw,
   Lock, Unlock, Calendar, Clock, Bell, Settings, ShieldCheck,
-  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye, Check, ArrowRight
+  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye, Check
 } from 'lucide-react';
 
 // ==========================================
@@ -1089,30 +1089,6 @@ export default function App() {
       {/* VIEW 3: 관리자 페이지 */}
       {viewMode === 'admin' && (
         <main className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
-          {/* 관리자 전용 학생 숙제방 바로가기 */}
-          <section className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">학생 숙제방 바로가기</h2>
-              <p className="text-xs text-slate-500">비밀번호 없이 각 학생의 개인 숙제방에 바로 들어갈 수 있습니다.</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {STUDENTS.map((student) => (
-                <button
-                  key={student}
-                  type="button"
-                  onClick={() => {
-                    setSelectedStudent(student);
-                    setViewMode('student');
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <span>{student}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ))}
-            </div>
-          </section>
-
           <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
               <div>
