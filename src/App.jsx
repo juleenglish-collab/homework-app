@@ -49,6 +49,21 @@ const generateTrackerDates = () => {
 };
 const TRACKER_DATES = generateTrackerDates();
 
+// 오늘 날짜(MM-DD)를 구해 TRACKER_DATES 범위 내 기본 날짜 반환
+const getTodayTrackerDate = () => {
+  const now = new Date();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const todayStr = `${mm}-${dd}`;
+  if (TRACKER_DATES.includes(todayStr)) {
+    return todayStr;
+  }
+  if (mm === '01' && now.getDate() > 3) {
+    return TRACKER_DATES[TRACKER_DATES.length - 1];
+  }
+  return TRACKER_DATES[0];
+};
+
 // 이미지 압축 함수 (Firestore 저장 용량 제한 대응 및 빠른 로딩)
 const compressImage = (file) => {
   return new Promise((resolve, reject) => {
@@ -121,7 +136,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState('home');
   const [selectedStudent, setSelectedStudent] = useState(null);
-  const [selectedDate, setSelectedDate] = useState('12-10');
+  const [selectedDate, setSelectedDate] = useState(() => getTodayTrackerDate());
   const [activeSubject, setActiveSubject] = useState('vocab');
   const [adminFreqStudent, setAdminFreqStudent] = useState('유담');
   const [newAdminPin, setNewAdminPin] = useState('');
@@ -136,11 +151,29 @@ export default function App() {
 
   const overwriteInputRef = useRef(null);
   const [overwriteTarget, setOverwriteTarget] = useState(null);
+  const lastAutoDateRef = useRef(getTodayTrackerDate());
 
   const showToast = (msg, type = 'info') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3500);
   };
+
+  // 날짜가 바뀌면(자정 경과 등) 오늘 날짜로 자동 동기화
+  useEffect(() => {
+    const syncDate = () => {
+      const currentToday = getTodayTrackerDate();
+      if (currentToday !== lastAutoDateRef.current) {
+        lastAutoDateRef.current = currentToday;
+        setSelectedDate(currentToday);
+      }
+    };
+    const timer = setInterval(syncDate, 60000);
+    window.addEventListener('focus', syncDate);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncDate);
+    };
+  }, []);
 
   // 1. Firebase 인증 초기화
   useEffect(() => {
