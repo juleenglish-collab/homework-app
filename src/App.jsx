@@ -159,6 +159,13 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  const handleSelectToday = () => {
+    const todayDate = getTodayTrackerDate();
+    lastAutoDateRef.current = todayDate;
+    setSelectedDate(todayDate);
+    showToast(`${todayDate.replace('-', '월 ')}일(오늘)로 이동했습니다.`, 'info');
+  };
+
   // 날짜가 바뀌면(자정 경과 등) 오늘 날짜로 자동 동기화
   useEffect(() => {
     const syncDate = () => {
@@ -712,17 +719,27 @@ export default function App() {
               </div>
             </div>
 
-            <select
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {TRACKER_DATES.map((d) => (
-                <option key={d} value={d}>
-                  {d.replace('-', '월 ')}일
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSelectToday}
+                className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition cursor-pointer"
+              >
+                오늘
+              </button>
+
+              <select
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="bg-slate-50 border border-slate-300 text-slate-800 text-sm font-semibold rounded-xl px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {TRACKER_DATES.map((d) => (
+                  <option key={d} value={d}>
+                    {d.replace('-', '월 ')}일
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="mb-3.5 flex items-center justify-between">
