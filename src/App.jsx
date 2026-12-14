@@ -101,11 +101,12 @@ const formatExactTime = (timestamp) => {
   return `${yyyy}.${mm}.${dd} ${hh}:${min}:${sec}`;
 };
 
-// 5일 보관 만료 여부 및 남은 시간 계산
+// 10일 보관 만료 여부 및 남은 시간 계산
+const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+
 const getRetentionInfo = (uploadedAt) => {
-  const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
   const elapsed = Date.now() - uploadedAt;
-  const remaining = FIVE_DAYS_MS - elapsed;
+  const remaining = TEN_DAYS_MS - elapsed;
   if (remaining <= 0) return { expired: true, text: '폐기됨' };
   const days = Math.floor(remaining / (24 * 60 * 60 * 1000));
   const hours = Math.floor((remaining % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
@@ -211,7 +212,6 @@ export default function App() {
       collection(db, 'artifacts', appId, 'public', 'data', 'homework_submissions'),
       (snap) => {
         const data = {};
-        const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
         const now = Date.now();
 
         snap.forEach((docSnap) => {
@@ -221,7 +221,7 @@ export default function App() {
 
           Object.keys(cleanedSubjects).forEach((subKey) => {
             const photos = cleanedSubjects[subKey] || [];
-            const validPhotos = photos.filter((p) => (now - p.uploadedAt) < FIVE_DAYS_MS);
+            const validPhotos = photos.filter((p) => (now - p.uploadedAt) < TEN_DAYS_MS);
             if (validPhotos.length !== photos.length) {
               cleanedSubjects[subKey] = validPhotos;
               needsCleanup = true;
@@ -686,7 +686,7 @@ export default function App() {
           <div className="mb-3.5 flex items-center justify-between">
             <h3 className="font-bold text-slate-800 text-base">학생 선택</h3>
             <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" /> 사진 5일 보관 후 자동 폐기
+              <Clock className="w-3.5 h-3.5" /> 사진 10일 보관 후 자동 폐기
             </span>
           </div>
 
@@ -940,7 +940,7 @@ export default function App() {
                                 <span>업로드: {formatExactTime(photo.uploadedAt)}</span>
                               </div>
                               <p className="text-[11px] text-rose-500 font-medium mt-1">
-                                {retention.text} (5일 보관 정책)
+                                {retention.text} (10일 보관 정책)
                               </p>
                             </div>
 
@@ -1367,7 +1367,7 @@ export default function App() {
                 <h3 className="text-lg font-bold text-slate-900">
                   {adminDetailCell.student} 학생 - {adminDetailCell.date.replace('-', '월 ')}일 제출 상세
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 5일 보관 후 자동 폐기됩니다.</p>
+                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 10일 보관 후 자동 폐기됩니다.</p>
               </div>
               <button
                 onClick={() => setAdminDetailCell(null)}
