@@ -5,7 +5,7 @@ import { getFirestore, doc, setDoc, collection, onSnapshot, updateDoc } from 'fi
 import {
   BookOpen, Headphones, PenTool, FileText, Camera, Trash2, RefreshCw,
   Lock, Unlock, Calendar, Clock, Bell, Settings, ShieldCheck,
-  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye
+  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye, Check
 } from 'lucide-react';
 
 // ==========================================
@@ -332,6 +332,48 @@ export default function App() {
     const idx = TRACKER_DATES.indexOf(dateStr);
     if (idx === -1) return true;
     return idx % 2 === 0;
+  };
+
+  const isSubjectCheckedByTeacher = (studentName, dateStr, subjectId) => {
+    const docId = `${studentName}_${dateStr}`;
+    return Boolean(submissions[docId]?.checkedSubjects?.[subjectId]);
+  };
+
+  const handleToggleTeacherCheck = async (studentName, dateStr, subjectId) => {
+    if (!user) return;
+    const docId = `${studentName}_${dateStr}`;
+    const existingDoc = submissions[docId] || {
+      student: studentName,
+      date: dateStr,
+      subjects: {},
+      checkedSubjects: {}
+    };
+    const nextChecked = !Boolean(existingDoc.checkedSubjects?.[subjectId]);
+
+    try {
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId),
+        {
+          student: studentName,
+          date: dateStr,
+          checkedSubjects: {
+            ...(existingDoc.checkedSubjects || {}),
+            [subjectId]: nextChecked
+          },
+          lastUpdated: Date.now()
+        },
+        { merge: true }
+      );
+      showToast(
+        nextChecked
+          ? `${studentName} 학생의 과목 확인이 완료되었습니다.`
+          : `${studentName} 학생의 과목 확인이 해제되었습니다.`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      showToast('확인 상태 저장 중 오류가 발생했습니다.', 'error');
+    }
   };
 
   const getStudentDayStatus = (studentName, dateStr) => {
@@ -746,7 +788,7 @@ export default function App() {
                   {selectedStudent[0]}
                 </div>
                 <div>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
                     <h2 className="text-xl font-bold text-slate-900">{selectedStudent} 학생 숙제방</h2>
                     {renderStatusBadge(getStudentDayStatus(selectedStudent, selectedDate))}
                   </div>
@@ -826,6 +868,7 @@ export default function App() {
               const docId = `${selectedStudent}_${selectedDate}`;
               const photos = submissions[docId]?.subjects?.[sub.id] || [];
               const isRequired = isSubjectRequiredOnDate(selectedStudent, sub.id, selectedDate);
+              const isChecked = isSubjectCheckedByTeacher(selectedStudent, selectedDate, sub.id);
 
               return (
                 <button
@@ -841,11 +884,18 @@ export default function App() {
                     <div className={`p-2 rounded-xl ${sub.bg} ${sub.color}`}>
                       <Icon className="w-5 h-5" />
                     </div>
-                    {photos.length > 0 && (
-                      <span className="px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-700 rounded-full">
-                        {photos.length}장
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {isChecked && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-indigo-100 text-indigo-700 rounded-full flex items-center gap-0.5">
+                          <Check className="w-2.5 h-2.5" /> 확인
+                        </span>
+                      )}
+                      {photos.length > 0 && (
+                        <span className="px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-700 rounded-full">
+                          {photos.length}장
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1">
                     <p className="font-bold text-sm text-slate-900">{sub.name}</p>
@@ -864,12 +914,13 @@ export default function App() {
             const photos = submissions[docId]?.subjects?.[activeSubject] || [];
             const isRequired = isSubjectRequiredOnDate(selectedStudent, activeSubject, selectedDate);
             const currentFreq = getSubjectFrequency(selectedStudent, activeSubject);
+            const isChecked = isSubjectCheckedByTeacher(selectedStudent, selectedDate, activeSubject);
 
             return (
               <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-lg font-bold text-slate-900">
                         [{selectedDate.replace('-', '/')}] {currentSub.name} 숙제 제출
                       </h3>
@@ -882,6 +933,11 @@ export default function App() {
                       >
                         {currentFreq === 'every2days' ? '이틀에 한 번 제출' : '매일 제출'}
                       </span>
+                      {isChecked && (
+                        <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700">
+                          <Check className="w-3.5 h-3.5" /> 선생님 확인 완료
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
                       카메라로 직접 촬영하거나 앨범에서 여러 장을 한 번에 선택할 수 있습니다.
@@ -1382,15 +1438,28 @@ export default function App() {
                 const docId = `${adminDetailCell.student}_${adminDetailCell.date}`;
                 const photos = submissions[docId]?.subjects?.[sub.id] || [];
                 const isReq = isSubjectRequiredOnDate(adminDetailCell.student, sub.id, adminDetailCell.date);
+                const isChecked = isSubjectCheckedByTeacher(adminDetailCell.student, adminDetailCell.date, sub.id);
 
                 return (
                   <div key={sub.id} className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-sm text-slate-900">{sub.name}</span>
                         <span className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
                           {isReq ? '필수 제출일' : '선택/격일'}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTeacherCheck(adminDetailCell.student, adminDetailCell.date, sub.id)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
+                            isChecked
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'bg-white border border-slate-300 text-slate-700 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>{isChecked ? '확인 완료' : '확인'}</span>
+                        </button>
                       </div>
                       <span
                         className={`text-xs font-bold ${
