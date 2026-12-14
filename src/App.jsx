@@ -410,7 +410,6 @@ export default function App() {
   };
 
   const handleStudentClick = (studentName) => {
-    // 관리자로 이미 인증된 경우 비밀번호 없이 학생 탭에 바로 입장
     if (isAdminAuthenticated) {
       setSelectedStudent(studentName);
       setViewMode('student');
@@ -937,8 +936,6 @@ export default function App() {
             {SUBJECTS.map((sub) => {
               const Icon = sub.icon;
               const isSelected = activeSubject === sub.id;
-              const docId = `${selectedStudent}_${selectedDate}`;
-              const photos = submissions[docId]?.subjects?.[sub.id] || [];
               const isRequired = isSubjectRequiredOnDate(selectedStudent, sub.id, selectedDate);
               const isChecked = isSubjectCheckedByTeacher(selectedStudent, selectedDate, sub.id);
 
@@ -952,25 +949,14 @@ export default function App() {
                       : 'bg-white/70 border-slate-200 hover:bg-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between w-full">
-                    <div className={`p-2 rounded-xl ${sub.bg} ${sub.color}`}>
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {isChecked && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-indigo-100 text-indigo-700 rounded-full flex items-center gap-0.5">
-                          <Check className="w-2.5 h-2.5" /> 확인
-                        </span>
-                      )}
-                      {photos.length > 0 && (
-                        <span className="px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-700 rounded-full">
-                          {photos.length}장
-                        </span>
-                      )}
-                    </div>
+                  <div className={`p-2 rounded-xl ${sub.bg} ${sub.color}`}>
+                    <Icon className="w-5 h-5" />
                   </div>
                   <div className="mt-1">
-                    <p className="font-bold text-sm text-slate-900">{sub.name}</p>
+                    <p className="font-bold text-sm text-slate-900 flex items-center gap-1">
+                      <span>{sub.name}</span>
+                      {isChecked && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                    </p>
                     <p className="text-[11px] text-slate-500">
                       {isRequired ? '오늘 필수 제출' : '선택/격일 과목'}
                     </p>
