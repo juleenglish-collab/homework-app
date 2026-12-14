@@ -5,7 +5,7 @@ import { getFirestore, doc, setDoc, collection, onSnapshot, updateDoc } from 'fi
 import {
   BookOpen, Headphones, PenTool, FileText, Camera, Trash2, RefreshCw,
   Lock, Unlock, Calendar, Clock, Bell, Settings, ShieldCheck,
-  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye, Check
+  ChevronLeft, X, Image as ImageIcon, Sparkles, UserCheck, Eye, Check, ArrowRight
 } from 'lucide-react';
 
 // ==========================================
@@ -136,6 +136,7 @@ export default function App() {
   });
 
   const [viewMode, setViewMode] = useState('home');
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedDate, setSelectedDate] = useState(() => getTodayTrackerDate());
   const [activeSubject, setActiveSubject] = useState('vocab');
@@ -409,6 +410,13 @@ export default function App() {
   };
 
   const handleStudentClick = (studentName) => {
+    // 관리자로 이미 인증된 경우 비밀번호 없이 학생 탭에 바로 입장
+    if (isAdminAuthenticated) {
+      setSelectedStudent(studentName);
+      setViewMode('student');
+      return;
+    }
+
     const profile = profiles[studentName];
     setPinInput('');
     setPinError('');
@@ -417,6 +425,17 @@ export default function App() {
     } else {
       setPinModal({ open: true, type: 'verify', target: studentName });
     }
+  };
+
+  const handleAdminButtonClick = () => {
+    if (isAdminAuthenticated) {
+      setSelectedStudent(null);
+      setViewMode('admin');
+      return;
+    }
+    setPinInput('');
+    setPinError('');
+    setPinModal({ open: true, type: 'admin', target: null });
   };
 
   const handlePinSubmit = async (e) => {
@@ -452,8 +471,10 @@ export default function App() {
     } else if (pinModal.type === 'admin') {
       const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000');
       if (String(pinInput) === expectedAdminPin) {
+        setIsAdminAuthenticated(true);
         setViewMode('admin');
         setPinModal({ open: false, type: '', target: null });
+        showToast('관리자 인증 완료! 이제 학생 방에도 자유롭게 입장할 수 있습니다.', 'success');
       } else {
         setPinError('관리자 비밀번호가 일치하지 않습니다.');
       }
@@ -664,7 +685,7 @@ export default function App() {
       )}
 
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div
             onClick={() => { setViewMode('home'); setSelectedStudent(null); }}
             className="flex items-center gap-2.5 cursor-pointer group"
@@ -678,6 +699,26 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {isAdminAuthenticated && (
+              <div className="hidden sm:flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-xl text-xs font-bold">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>관리자 모드</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAdminAuthenticated(false);
+                    if (viewMode === 'admin') {
+                      setViewMode('home');
+                    }
+                    showToast('관리자 인증이 해제되었습니다.', 'info');
+                  }}
+                  className="ml-1 text-[11px] underline text-emerald-800 hover:text-rose-600 cursor-pointer"
+                >
+                  해제
+                </button>
+              </div>
+            )}
+
             {viewMode !== 'home' && (
               <button
                 onClick={() => { setViewMode('home'); setSelectedStudent(null); }}
@@ -688,14 +729,12 @@ export default function App() {
               </button>
             )}
             <button
-              onClick={() => {
-                setPinInput('');
-                setPinError('');
-                setPinModal({ open: true, type: 'admin', target: null });
-              }}
-              className={`px-3.5 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition ${
+              onClick={handleAdminButtonClick}
+              className={`px-3.5 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                 viewMode === 'admin'
                   ? 'bg-slate-900 text-white'
+                  : isAdminAuthenticated
+                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
@@ -743,7 +782,14 @@ export default function App() {
           </div>
 
           <div className="mb-3.5 flex items-center justify-between">
-            <h3 className="font-bold text-slate-800 text-base">학생 선택</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="font-bold text-slate-800 text-base">학생 선택</h3>
+              {isAdminAuthenticated && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                  관리자 바로 입장 가능
+                </span>
+              )}
+            </div>
             <span className="text-xs text-slate-500 flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" /> 사진 10일 보관 후 자동 폐기
             </span>
@@ -770,7 +816,11 @@ export default function App() {
                   className={`aspect-square rounded-3xl p-4 sm:p-5 border-2 shadow-2xs hover:shadow-md transition-all cursor-pointer flex flex-col items-center justify-between text-center active:scale-95 ${cardStyle}`}
                 >
                   <div className="w-full flex justify-end">
-                    {hasPin ? (
+                    {isAdminAuthenticated ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 font-bold">
+                        <Unlock className="w-3 h-3" /> 바로 입장
+                      </span>
+                    ) : hasPin ? (
                       <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
                         <Lock className="w-3 h-3" /> 잠금됨
                       </span>
@@ -808,6 +858,11 @@ export default function App() {
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <h2 className="text-xl font-bold text-slate-900">{selectedStudent} 학생 숙제방</h2>
                     {renderStatusBadge(getStudentDayStatus(selectedStudent, selectedDate))}
+                    {isAdminAuthenticated && (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700">
+                        관리자 열람 중
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
                     시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (업로드 시각 자동 기록)
@@ -1048,6 +1103,30 @@ export default function App() {
       {/* VIEW 3: 관리자 페이지 */}
       {viewMode === 'admin' && (
         <main className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
+          {/* 관리자 전용 학생 숙제방 바로가기 */}
+          <section className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">학생 숙제방 바로가기</h2>
+              <p className="text-xs text-slate-500">비밀번호 없이 각 학생의 개인 숙제방에 바로 들어갈 수 있습니다.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {STUDENTS.map((student) => (
+                <button
+                  key={student}
+                  type="button"
+                  onClick={() => {
+                    setSelectedStudent(student);
+                    setViewMode('student');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <span>{student}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          </section>
+
           <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
               <div>
