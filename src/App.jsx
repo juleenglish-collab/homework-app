@@ -869,7 +869,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
+              <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200 flex-wrap">
                 <Calendar className="w-4 h-4 text-indigo-600 ml-1" />
                 <span className="text-xs font-semibold text-slate-600">제출 날짜 선택:</span>
                 <select
@@ -883,6 +883,13 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={handleSelectToday}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition cursor-pointer"
+                >
+                  오늘
+                </button>
               </div>
             </div>
 
