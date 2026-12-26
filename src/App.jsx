@@ -36,7 +36,6 @@ const SUBJECTS = [
   { id: 'reading', name: '독해', icon: FileText, color: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-200' },
 ];
 
-// 12/10 ~ 1/3 날짜 배열 생성 (해빗 트래커용)
 const generateTrackerDates = () => {
   const dates = [];
   for (let d = 10; d <= 31; d++) {
@@ -49,7 +48,6 @@ const generateTrackerDates = () => {
 };
 const TRACKER_DATES = generateTrackerDates();
 
-// 오늘 날짜(MM-DD)를 구해 TRACKER_DATES 범위 내 기본 날짜 반환
 const getTodayTrackerDate = () => {
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -64,7 +62,7 @@ const getTodayTrackerDate = () => {
   return TRACKER_DATES[0];
 };
 
-// 이미지 압축 함수 (Firestore 저장 용량 제한 대응 및 빠른 로딩)
+// 이미지 압축 함수 (Firestore 1MB 문서 제한 대응)
 const compressImage = (file) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -74,13 +72,13 @@ const compressImage = (file) => {
       img.src = event.target.result;
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800;
-        const scaleSize = MAX_WIDTH / img.width;
-        canvas.width = img.width > MAX_WIDTH ? MAX_WIDTH : img.width;
-        canvas.height = img.width > MAX_WIDTH ? img.height * scaleSize : img.height;
+        const MAX_WIDTH = 640;
+        const scaleSize = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
+        canvas.width = Math.round(img.width * scaleSize);
+        canvas.height = Math.round(img.height * scaleSize);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.5);
         resolve(dataUrl);
       };
       img.onerror = (err) => reject(err);
@@ -89,7 +87,14 @@ const compressImage = (file) => {
   });
 };
 
-// 현재 시각 포맷팅 (정확한 업로드 시간 표기용)
+const estimateDocBytes = (obj) => {
+  try {
+    return new Blob([JSON.stringify(obj)]).size;
+  } catch {
+    return 0;
+  }
+};
+
 const formatExactTime = (timestamp) => {
   const date = new Date(timestamp);
   const yyyy = date.getFullYear();
@@ -101,7 +106,6 @@ const formatExactTime = (timestamp) => {
   return `${yyyy}.${mm}.${dd} ${hh}:${min}:${sec}`;
 };
 
-// 10일 보관 만료 여부 및 남은 시간 계산
 const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
 
 const getRetentionInfo = (uploadedAt) => {
@@ -120,6 +124,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [profiles, setProfiles] = useState({});
   const [submissions, setSubmissions] = useState({});
+  const [isAdminConfigLoaded, setIsAdminConfigLoaded] = useState(false);
   const [adminConfig, setAdminConfig] = useState({
     adminPin: '0000',
     pin: '0000',
@@ -157,7 +162,7 @@ export default function App() {
 
   const showToast = (msg, type = 'info') => {
     setToast({ msg, type });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
   };
 
   const handleSelectToday = () => {
@@ -167,7 +172,6 @@ export default function App() {
     showToast(`${todayDate.replace('-', '월 ')}일(오늘)로 이동했습니다.`, 'info');
   };
 
-  // 날짜가 바뀌면(자정 경과 등) 오늘 날짜로 자동 동기화
   useEffect(() => {
     const syncDate = () => {
       const currentToday = getTodayTrackerDate();
@@ -184,7 +188,6 @@ export default function App() {
     };
   }, []);
 
-  // 1. Firebase 인증 초기화
   useEffect(() => {
     const initAuth = async () => {
       try {
@@ -202,7 +205,6 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. Firestore 실시간 데이터 구독
   useEffect(() => {
     if (!user) return;
 
@@ -254,7 +256,7 @@ export default function App() {
       (docSnap) => {
         if (docSnap.exists()) {
           const docData = docSnap.data();
-          const resolvedPin = String(docData.adminPin ?? docData.pin ?? '0000');
+          const resolvedPin = String(docData.adminPin ?? docData.pin ?? '0000').trim();
           setAdminConfig((prev) => ({
             ...prev,
             ...docData,
@@ -270,8 +272,12 @@ export default function App() {
             }
           }));
         }
+        setIsAdminConfigLoaded(true);
       },
-      (err) => console.error('Admin config error:', err)
+      (err) => {
+        console.error('Admin config error:', err);
+        setIsAdminConfigLoaded(true);
+      }
     );
 
     return () => {
@@ -281,7 +287,6 @@ export default function App() {
     };
   }, [user]);
 
-  // 3. 실시간 알람 체크
   useEffect(() => {
     const checkAlarms = () => {
       const now = new Date();
@@ -304,14 +309,14 @@ export default function App() {
             ? (adminConfig.regularAlarm.message || '숙제를 제출할 시간입니다!')
             : (adminConfig.regularAlarm.message2 || adminConfig.regularAlarm.message || '숙제를 제출할 시간입니다!');
           setActiveAlarmBanner({
-            title: `📢 ${orderLabel} 숙제 제출 알람 (${currentHHMM})`,
+            title: `${orderLabel} 숙제 제출 알람 (${currentHHMM})`,
             message: alarmText
           });
         }
         if (selectedStudent && profiles[selectedStudent]?.personalAlarm?.enabled) {
           if (profiles[selectedStudent].personalAlarm.time === currentHHMM) {
             setActiveAlarmBanner({
-              title: `⏰ ${selectedStudent} 학생 맞춤 알람`,
+              title: `${selectedStudent} 학생 맞춤 알람`,
               message: `${selectedStudent}님, 설정해둔 숙제 제출 시간(${currentHHMM})이 되었습니다!`
             });
           }
@@ -380,7 +385,7 @@ export default function App() {
       );
     } catch (err) {
       console.error(err);
-      showToast('확인 상태 저장 중 오류가 발생했습니다.', 'error');
+      showToast(`확인 상태 저장 오류 (${err?.code || 'error'})`, 'error');
     }
   };
 
@@ -439,7 +444,8 @@ export default function App() {
 
   const handlePinSubmit = async (e) => {
     e.preventDefault();
-    if (pinInput.length !== 4 || !/^\d{4}$/.test(pinInput)) {
+    const cleanedPin = pinInput.trim();
+    if (cleanedPin.length !== 4 || !/^\d{4}$/.test(cleanedPin)) {
       setPinError('숫자 4자리를 정확히 입력해주세요.');
       return;
     }
@@ -448,7 +454,7 @@ export default function App() {
       try {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'student_profiles', pinModal.target), {
           name: pinModal.target,
-          pin: pinInput,
+          pin: cleanedPin,
           personalAlarm: profiles[pinModal.target]?.personalAlarm || { enabled: false, time: '21:00' }
         }, { merge: true });
         setSelectedStudent(pinModal.target);
@@ -456,11 +462,11 @@ export default function App() {
         setPinModal({ open: false, type: '', target: null });
         showToast(`${pinModal.target} 학생의 4자리 비밀번호가 설정되었습니다!`, 'success');
       } catch (err) {
-        setPinError('저장 중 오류가 발생했습니다.');
+        setPinError(`저장 중 오류가 발생했습니다. (${err?.code || 'error'})`);
       }
     } else if (pinModal.type === 'verify') {
-      const savedPin = profiles[pinModal.target]?.pin;
-      if (pinInput === savedPin) {
+      const savedPin = String(profiles[pinModal.target]?.pin || '').trim();
+      if (cleanedPin === savedPin) {
         setSelectedStudent(pinModal.target);
         setViewMode('student');
         setPinModal({ open: false, type: '', target: null });
@@ -468,8 +474,12 @@ export default function App() {
         setPinError('비밀번호가 일치하지 않습니다.');
       }
     } else if (pinModal.type === 'admin') {
-      const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000');
-      if (String(pinInput) === expectedAdminPin) {
+      if (!isAdminConfigLoaded) {
+        setPinError('관리자 설정을 불러오는 중입니다. 1~2초 후 다시 시도해주세요.');
+        return;
+      }
+      const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000').trim();
+      if (cleanedPin === expectedAdminPin) {
         setIsAdminAuthenticated(true);
         setViewMode('admin');
         setPinModal({ open: false, type: '', target: null });
@@ -506,17 +516,35 @@ export default function App() {
         [subjectId]: [...existingPhotos, ...newPhotos]
       };
 
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
+      const payload = {
         student: selectedStudent,
         date: selectedDate,
         subjects: updatedSubjects,
         lastUpdated: Date.now()
-      }, { merge: true });
+      };
+
+      if (estimateDocBytes(payload) > 950000) {
+        showToast('오늘 제출한 사진 용량이 1MB 한도에 가까워 추가 저장이 어렵습니다. 일부 삭제 후 시도해주세요.', 'error');
+        e.target.value = '';
+        return;
+      }
+
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId),
+        payload,
+        { merge: true }
+      );
 
       showToast(`${files.length}장의 사진이 제출되었습니다!`, 'success');
     } catch (err) {
-      console.error(err);
-      showToast('사진 업로드 중 오류가 발생했습니다.', 'error');
+      console.error('Upload error:', err);
+      const code = err?.code || err?.name || 'unknown';
+      const msg = String(err?.message || '');
+      if (msg.includes('maximum size') || msg.includes('exceeds') || code === 'invalid-argument') {
+        showToast('문서 용량(1MB) 초과로 저장되지 않았습니다. 기존 사진을 일부 삭제해주세요.', 'error');
+      } else {
+        showToast(`사진 업로드 실패 (${code})`, 'error');
+      }
     }
     e.target.value = '';
   };
@@ -537,7 +565,7 @@ export default function App() {
       });
       showToast('사진이 삭제되었습니다.', 'info');
     } catch (err) {
-      showToast('삭제 중 오류가 발생했습니다.', 'error');
+      showToast(`삭제 오류 (${err?.code || 'error'})`, 'error');
     }
   };
 
@@ -572,7 +600,7 @@ export default function App() {
 
       showToast('사진이 새로운 이미지로 덮어씌워졌습니다!', 'success');
     } catch (err) {
-      showToast('덮어쓰기 중 오류가 발생했습니다.', 'error');
+      showToast(`덮어쓰기 오류 (${err?.code || 'error'})`, 'error');
     } finally {
       setOverwriteTarget(null);
       e.target.value = '';
@@ -594,10 +622,11 @@ export default function App() {
   const saveAdminSettings = async (newConfig) => {
     if (!user) return;
     try {
+      const normalizedPin = String(newConfig.adminPin ?? newConfig.pin ?? '0000').trim();
       const normalizedConfig = {
         ...newConfig,
-        adminPin: String(newConfig.adminPin ?? newConfig.pin ?? '0000'),
-        pin: String(newConfig.adminPin ?? newConfig.pin ?? '0000')
+        adminPin: normalizedPin,
+        pin: normalizedPin
       };
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_settings', 'config'), normalizedConfig, { merge: true });
       setAdminConfig(normalizedConfig);
@@ -794,7 +823,6 @@ export default function App() {
             </span>
           </div>
 
-          {/* 시안 3: 모던 타이포 & 은은한 컬러 (2x2 정사각형 카드) */}
           <div className="grid grid-cols-2 gap-4 sm:gap-5 max-w-md mx-auto">
             {STUDENTS.map((student) => {
               const status = getStudentDayStatus(student, selectedDate);
@@ -1179,7 +1207,7 @@ export default function App() {
             <section className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
                 <Settings className="w-5 h-5 text-indigo-600" />
-                학생별 · 영역별 숙제 제출 주기 설정
+                학생별 영역별 숙제 제출 주기 설정
               </h3>
               <p className="text-xs text-slate-500 mb-4">
                 학생을 선택한 뒤, 네 가지 영역마다 매일 또는 이틀에 한 번 제출 주기를 개별 지정하세요.
@@ -1572,7 +1600,7 @@ export default function App() {
           />
           <div className="mt-4 bg-white/10 backdrop-blur-md text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-3">
             <span>제출 시각: {formatExactTime(previewImage.uploadedAt)}</span>
-            <span>·</span>
+            <span>|</span>
             <span>{getRetentionInfo(previewImage.uploadedAt).text}</span>
           </div>
         </div>
