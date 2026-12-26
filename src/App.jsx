@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, collection, onSnapshot, updateDoc } from 'firebase/firestore';
+import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import {
   BookOpen, Headphones, PenTool, FileText, Camera, Trash2, RefreshCw,
   Lock, Unlock, Calendar, Clock, Bell, Settings, ShieldCheck,
@@ -23,6 +24,7 @@ const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__f
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+const storage = getStorage(app);
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'homework-tracker-default';
 
 // ==========================================
@@ -62,9 +64,9 @@ const getTodayTrackerDate = () => {
   return TRACKER_DATES[0];
 };
 
-// 이미지 압축 함수 (Firestore 1MB 문서 제한 대응)
-const compressImage = (file) => {
-  return new Promise((resolve, reject) => {
+// Storage 업로드용 이미지 압축 (Blob 반환, 실패 시 원본 파일 폴백)
+const compressImageToBlob = (file) => {
+  return new Promise((resolve) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onload = (event) => {
@@ -72,26 +74,47 @@ const compressImage = (file) => {
       img.src = event.target.result;
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 640;
+        const MAX_WIDTH = 1280;
         const scaleSize = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
         canvas.width = Math.round(img.width * scaleSize);
         canvas.height = Math.round(img.height * scaleSize);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.5);
-        resolve(dataUrl);
+        canvas.toBlob(
+          (blob) => {
+            resolve(blob || file);
+          },
+          'image/jpeg',
+          0.78
+        );
       };
-      img.onerror = (err) => reject(err);
+      img.onerror = () => resolve(file);
     };
-    reader.onerror = (err) => reject(err);
+    reader.onerror = () => resolve(file);
   });
 };
 
-const estimateDocBytes = (obj) => {
+const uploadPhotoToStorage = async (file, studentName, dateStr, subjectId, photoId) => {
+  const blob = await compressImageToBlob(file);
+  const ext = blob.type === 'image/jpeg' ? 'jpg' : (file.name.split('.').pop() || 'jpg');
+  const storagePath = `artifacts/${appId}/homework_photos/${studentName}/${dateStr}/${subjectId}/${photoId}.${ext}`;
+  const storageRef = ref(storage, storagePath);
+
+  await uploadBytes(storageRef, blob, {
+    contentType: blob.type || file.type || 'image/jpeg'
+  });
+  const url = await getDownloadURL(storageRef);
+  return { url, storagePath };
+};
+
+const deleteStoragePhotoSafe = async (storagePath) => {
+  if (!storagePath) return;
   try {
-    return new Blob([JSON.stringify(obj)]).size;
-  } catch {
-    return 0;
+    await deleteObject(ref(storage, storagePath));
+  } catch (err) {
+    if (err?.code !== 'storage/object-not-found') {
+      console.error('Storage delete error:', err);
+    }
   }
 };
 
@@ -155,6 +178,7 @@ export default function App() {
   const [activeAlarmBanner, setActiveAlarmBanner] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [adminDetailCell, setAdminDetailCell] = useState(null);
+  const [isUploading, setIsUploading] = useState(false);
 
   const overwriteInputRef = useRef(null);
   const [overwriteTarget, setOverwriteTarget] = useState(null);
@@ -228,19 +252,28 @@ export default function App() {
           const docData = docSnap.data();
           let needsCleanup = false;
           const cleanedSubjects = { ...(docData.subjects || {}) };
+          const expiredPaths = [];
 
           Object.keys(cleanedSubjects).forEach((subKey) => {
             const photos = cleanedSubjects[subKey] || [];
-            const validPhotos = photos.filter((p) => (now - p.uploadedAt) < TEN_DAYS_MS);
-            if (validPhotos.length !== photos.length) {
-              cleanedSubjects[subKey] = validPhotos;
-              needsCleanup = true;
-            }
+            const validPhotos = [];
+            photos.forEach((p) => {
+              if ((now - p.uploadedAt) < TEN_DAYS_MS) {
+                validPhotos.push(p);
+              } else {
+                needsCleanup = true;
+                if (p?.storagePath) expiredPaths.push(p.storagePath);
+              }
+            });
+            cleanedSubjects[subKey] = validPhotos;
           });
 
           data[docSnap.id] = { ...docData, subjects: cleanedSubjects };
 
           if (needsCleanup) {
+            expiredPaths.forEach((p) => {
+              deleteStoragePhotoSafe(p);
+            });
             updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docSnap.id), {
               subjects: cleanedSubjects
             }).catch((e) => console.error('Auto cleanup error:', e));
@@ -492,16 +525,25 @@ export default function App() {
 
   const handlePhotoUpload = async (e, subjectId) => {
     const files = Array.from(e.target.files || []);
-    if (files.length === 0 || !selectedStudent || !user) return;
+    if (files.length === 0 || !selectedStudent || !user || isUploading) return;
 
-    showToast('사진을 처리하고 업로드하는 중입니다...', 'info');
+    setIsUploading(true);
+    showToast(`${files.length}장의 사진을 Storage에 업로드하는 중입니다...`, 'info');
     try {
       const newPhotos = [];
       for (const file of files) {
-        const compressedDataUrl = await compressImage(file);
+        const photoId = `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+        const { url, storagePath } = await uploadPhotoToStorage(
+          file,
+          selectedStudent,
+          selectedDate,
+          subjectId,
+          photoId
+        );
         newPhotos.push({
-          id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-          url: compressedDataUrl,
+          id: photoId,
+          url,
+          storagePath,
           uploadedAt: Date.now(),
           fileName: file.name
         });
@@ -516,22 +558,14 @@ export default function App() {
         [subjectId]: [...existingPhotos, ...newPhotos]
       };
 
-      const payload = {
-        student: selectedStudent,
-        date: selectedDate,
-        subjects: updatedSubjects,
-        lastUpdated: Date.now()
-      };
-
-      if (estimateDocBytes(payload) > 950000) {
-        showToast('오늘 제출한 사진 용량이 1MB 한도에 가까워 추가 저장이 어렵습니다. 일부 삭제 후 시도해주세요.', 'error');
-        e.target.value = '';
-        return;
-      }
-
       await setDoc(
         doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId),
-        payload,
+        {
+          student: selectedStudent,
+          date: selectedDate,
+          subjects: updatedSubjects,
+          lastUpdated: Date.now()
+        },
         { merge: true }
       );
 
@@ -539,14 +573,11 @@ export default function App() {
     } catch (err) {
       console.error('Upload error:', err);
       const code = err?.code || err?.name || 'unknown';
-      const msg = String(err?.message || '');
-      if (msg.includes('maximum size') || msg.includes('exceeds') || code === 'invalid-argument') {
-        showToast('문서 용량(1MB) 초과로 저장되지 않았습니다. 기존 사진을 일부 삭제해주세요.', 'error');
-      } else {
-        showToast(`사진 업로드 실패 (${code})`, 'error');
-      }
+      showToast(`사진 업로드 실패 (${code})`, 'error');
+    } finally {
+      setIsUploading(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleDeletePhoto = async (subjectId, photoIndex) => {
@@ -555,14 +586,16 @@ export default function App() {
     const existingDoc = submissions[docId];
     if (!existingDoc) return;
 
-    const updatedList = [...(existingDoc.subjects[subjectId] || [])];
-    updatedList.splice(photoIndex, 1);
+    const currentList = [...(existingDoc.subjects?.[subjectId] || [])];
+    const targetPhoto = currentList[photoIndex];
+    currentList.splice(photoIndex, 1);
 
     try {
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
-        [`subjects.${subjectId}`]: updatedList,
+        [`subjects.${subjectId}`]: currentList,
         lastUpdated: Date.now()
       });
+      await deleteStoragePhotoSafe(targetPhoto?.storagePath);
       showToast('사진이 삭제되었습니다.', 'info');
     } catch (err) {
       showToast(`삭제 오류 (${err?.code || 'error'})`, 'error');
@@ -578,17 +611,28 @@ export default function App() {
 
   const handleOverwriteFileChange = async (e) => {
     const file = e.target.files?.[0];
-    if (!file || !overwriteTarget || !selectedStudent) return;
+    if (!file || !overwriteTarget || !selectedStudent || isUploading) return;
 
+    setIsUploading(true);
     try {
-      const compressedDataUrl = await compressImage(file);
       const docId = `${selectedStudent}_${selectedDate}`;
       const existingDoc = submissions[docId];
-      const updatedList = [...(existingDoc.subjects[overwriteTarget.subjectId] || [])];
+      const updatedList = [...(existingDoc?.subjects?.[overwriteTarget.subjectId] || [])];
+      const prevPhoto = updatedList[overwriteTarget.photoIndex];
+
+      const photoId = `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+      const { url, storagePath } = await uploadPhotoToStorage(
+        file,
+        selectedStudent,
+        selectedDate,
+        overwriteTarget.subjectId,
+        photoId
+      );
 
       updatedList[overwriteTarget.photoIndex] = {
-        id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        url: compressedDataUrl,
+        id: photoId,
+        url,
+        storagePath,
         uploadedAt: Date.now(),
         fileName: file.name
       };
@@ -597,11 +641,13 @@ export default function App() {
         [`subjects.${overwriteTarget.subjectId}`]: updatedList,
         lastUpdated: Date.now()
       });
+      await deleteStoragePhotoSafe(prevPhoto?.storagePath);
 
       showToast('사진이 새로운 이미지로 덮어씌워졌습니다!', 'success');
     } catch (err) {
       showToast(`덮어쓰기 오류 (${err?.code || 'error'})`, 'error');
     } finally {
+      setIsUploading(false);
       setOverwriteTarget(null);
       e.target.value = '';
     }
@@ -892,7 +938,7 @@ export default function App() {
                     )}
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (업로드 시각 자동 기록)
+                    시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (Storage 저장 · 업로드 시각 자동 기록)
                   </p>
                 </div>
               </div>
@@ -1037,13 +1083,14 @@ export default function App() {
                     </p>
                   </div>
 
-                  <label className="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm px-5 py-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition active:scale-95">
+                  <label className={`cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm px-5 py-3 rounded-xl shadow-sm flex items-center justify-center gap-2 transition active:scale-95 ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}>
                     <Camera className="w-5 h-5" />
-                    <span>사진 찍기 / 여러 장 올리기</span>
+                    <span>{isUploading ? '업로드 중...' : '사진 찍기 / 여러 장 올리기'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       multiple
+                      disabled={isUploading}
                       onChange={(e) => handlePhotoUpload(e, activeSubject)}
                       className="hidden"
                     />
@@ -1095,15 +1142,17 @@ export default function App() {
 
                             <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                               <button
+                                disabled={isUploading}
                                 onClick={() => triggerOverwrite(activeSubject, idx)}
-                                className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                                className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
                               >
                                 <RefreshCw className="w-3.5 h-3.5" />
                                 덮어씌우기
                               </button>
                               <button
+                                disabled={isUploading}
                                 onClick={() => handleDeletePhoto(activeSubject, idx)}
-                                className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                                className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 삭제
