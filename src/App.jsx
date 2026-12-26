@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, collection, onSnapshot, updateDoc } from 'firebase/firestore';
-import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import {
   BookOpen, Headphones, PenTool, FileText, Camera, Trash2, RefreshCw,
   Lock, Unlock, Calendar, Clock, Bell, Settings, ShieldCheck,
@@ -24,7 +23,6 @@ const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__f
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-const storage = getStorage(app);
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'homework-tracker-default';
 
 // ==========================================
@@ -64,9 +62,9 @@ const getTodayTrackerDate = () => {
   return TRACKER_DATES[0];
 };
 
-// Storage 업로드용 이미지 압축 (Blob 반환, 실패 시 원본 파일 폴백)
-const compressImageToBlob = (file) => {
-  return new Promise((resolve) => {
+// 이미지 압축 함수 (Firestore 과목별 1MB 문서 제한 대응)
+const compressImage = (file) => {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onload = (event) => {
@@ -74,47 +72,26 @@ const compressImageToBlob = (file) => {
       img.src = event.target.result;
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 1280;
+        const MAX_WIDTH = 640;
         const scaleSize = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
         canvas.width = Math.round(img.width * scaleSize);
         canvas.height = Math.round(img.height * scaleSize);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(
-          (blob) => {
-            resolve(blob || file);
-          },
-          'image/jpeg',
-          0.78
-        );
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.5);
+        resolve(dataUrl);
       };
-      img.onerror = () => resolve(file);
+      img.onerror = (err) => reject(err);
     };
-    reader.onerror = () => resolve(file);
+    reader.onerror = (err) => reject(err);
   });
 };
 
-const uploadPhotoToStorage = async (file, studentName, dateStr, subjectId, photoId) => {
-  const blob = await compressImageToBlob(file);
-  const ext = blob.type === 'image/jpeg' ? 'jpg' : (file.name.split('.').pop() || 'jpg');
-  const storagePath = `artifacts/${appId}/homework_photos/${studentName}/${dateStr}/${subjectId}/${photoId}.${ext}`;
-  const storageRef = ref(storage, storagePath);
-
-  await uploadBytes(storageRef, blob, {
-    contentType: blob.type || file.type || 'image/jpeg'
-  });
-  const url = await getDownloadURL(storageRef);
-  return { url, storagePath };
-};
-
-const deleteStoragePhotoSafe = async (storagePath) => {
-  if (!storagePath) return;
+const estimateDocBytes = (obj) => {
   try {
-    await deleteObject(ref(storage, storagePath));
-  } catch (err) {
-    if (err?.code !== 'storage/object-not-found') {
-      console.error('Storage delete error:', err);
-    }
+    return new Blob([JSON.stringify(obj)]).size;
+  } catch {
+    return 0;
   }
 };
 
@@ -129,11 +106,12 @@ const formatExactTime = (timestamp) => {
   return `${yyyy}.${mm}.${dd} ${hh}:${min}:${sec}`;
 };
 
-const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+// 7일 보관 만료 여부 및 남은 시간 계산
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 const getRetentionInfo = (uploadedAt) => {
   const elapsed = Date.now() - uploadedAt;
-  const remaining = TEN_DAYS_MS - elapsed;
+  const remaining = SEVEN_DAYS_MS - elapsed;
   if (remaining <= 0) return { expired: true, text: '폐기됨' };
   const days = Math.floor(remaining / (24 * 60 * 60 * 1000));
   const hours = Math.floor((remaining % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
@@ -148,6 +126,7 @@ export default function App() {
   const [profiles, setProfiles] = useState({});
   const [submissions, setSubmissions] = useState({});
   const [isAdminConfigLoaded, setIsAdminConfigLoaded] = useState(false);
+  const [adminConfigError, setAdminConfigError] = useState('');
   const [adminConfig, setAdminConfig] = useState({
     adminPin: '0000',
     pin: '0000',
@@ -212,23 +191,36 @@ export default function App() {
     };
   }, []);
 
+  // 1. Firebase 익명 인증 초기화 (안정화 버전)
   useEffect(() => {
-    const initAuth = async () => {
+    let active = true;
+    const ensureAuth = async () => {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
           await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
+        } else if (!auth.currentUser) {
           await signInAnonymously(auth);
         }
       } catch (err) {
         console.error('Auth error:', err);
+        if (active) setIsAdminConfigLoaded(true);
       }
     };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, setUser);
-    return () => unsubscribe();
+    ensureAuth();
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!active) return;
+      setUser(currentUser);
+      if (!currentUser) {
+        ensureAuth();
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
+  // 2. Firestore 실시간 데이터 구독 (과목별 문서 + 기존 통합 문서 병합 호환)
   useEffect(() => {
     if (!user) return;
 
@@ -245,41 +237,78 @@ export default function App() {
     const unsubSubmissions = onSnapshot(
       collection(db, 'artifacts', appId, 'public', 'data', 'homework_submissions'),
       (snap) => {
-        const data = {};
+        const merged = {};
         const now = Date.now();
 
         snap.forEach((docSnap) => {
           const docData = docSnap.data();
+          const docId = docSnap.id;
+
+          // 새 과목별 문서 구조: { student, date, subjectId, photos: [] }
+          if (docData.subjectId && Array.isArray(docData.photos)) {
+            const baseId = `${docData.student}_${docData.date}`;
+            if (!merged[baseId]) {
+              merged[baseId] = {
+                student: docData.student,
+                date: docData.date,
+                subjects: {},
+                checkedSubjects: {}
+              };
+            }
+            const validPhotos = docData.photos.filter((p) => (now - p.uploadedAt) < SEVEN_DAYS_MS);
+            if (validPhotos.length !== docData.photos.length) {
+              updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
+                photos: validPhotos
+              }).catch((e) => console.error('Auto cleanup error:', e));
+            }
+            const existingList = merged[baseId].subjects[docData.subjectId] || [];
+            merged[baseId].subjects[docData.subjectId] = [...existingList, ...validPhotos];
+            if (typeof docData.checked === 'boolean') {
+              merged[baseId].checkedSubjects[docData.subjectId] = docData.checked;
+            }
+            return;
+          }
+
+          // 기존 통합 문서 구조 호환: { student, date, subjects: { vocab: [...] } }
           let needsCleanup = false;
           const cleanedSubjects = { ...(docData.subjects || {}) };
-          const expiredPaths = [];
 
           Object.keys(cleanedSubjects).forEach((subKey) => {
             const photos = cleanedSubjects[subKey] || [];
-            const validPhotos = [];
-            photos.forEach((p) => {
-              if ((now - p.uploadedAt) < TEN_DAYS_MS) {
-                validPhotos.push(p);
-              } else {
-                needsCleanup = true;
-                if (p?.storagePath) expiredPaths.push(p.storagePath);
-              }
-            });
-            cleanedSubjects[subKey] = validPhotos;
+            const validPhotos = photos.filter((p) => (now - p.uploadedAt) < SEVEN_DAYS_MS);
+            if (validPhotos.length !== photos.length) {
+              cleanedSubjects[subKey] = validPhotos;
+              needsCleanup = true;
+            }
           });
 
-          data[docSnap.id] = { ...docData, subjects: cleanedSubjects };
+          if (!merged[docId]) {
+            merged[docId] = {
+              student: docData.student,
+              date: docData.date,
+              subjects: {},
+              checkedSubjects: {}
+            };
+          }
+
+          Object.keys(cleanedSubjects).forEach((subKey) => {
+            const existingList = merged[docId].subjects[subKey] || [];
+            merged[docId].subjects[subKey] = [...cleanedSubjects[subKey], ...existingList];
+          });
+
+          merged[docId].checkedSubjects = {
+            ...(docData.checkedSubjects || {}),
+            ...(merged[docId].checkedSubjects || {})
+          };
 
           if (needsCleanup) {
-            expiredPaths.forEach((p) => {
-              deleteStoragePhotoSafe(p);
-            });
-            updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docSnap.id), {
+            updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
               subjects: cleanedSubjects
             }).catch((e) => console.error('Auto cleanup error:', e));
           }
         });
-        setSubmissions(data);
+
+        setSubmissions(merged);
       },
       (err) => console.error('Submissions snapshot error:', err)
     );
@@ -289,12 +318,12 @@ export default function App() {
       (docSnap) => {
         if (docSnap.exists()) {
           const docData = docSnap.data();
-          const resolvedPin = String(docData.adminPin ?? docData.pin ?? '0000').trim();
+          const resolvedPin = String(docData.adminPin ?? docData.pin ?? '').trim();
           setAdminConfig((prev) => ({
             ...prev,
             ...docData,
-            adminPin: resolvedPin,
-            pin: resolvedPin,
+            adminPin: resolvedPin || prev.adminPin,
+            pin: resolvedPin || prev.pin,
             regularAlarm: {
               ...prev.regularAlarm,
               ...(docData.regularAlarm || {}),
@@ -304,11 +333,15 @@ export default function App() {
                 '오늘 숙제 제출 마감 전 한 번 더 확인해주세요!'
             }
           }));
+          setAdminConfigError('');
+        } else {
+          setAdminConfigError('not-found');
         }
         setIsAdminConfigLoaded(true);
       },
       (err) => {
         console.error('Admin config error:', err);
+        setAdminConfigError(err?.code || 'permission-denied');
         setIsAdminConfigLoaded(true);
       }
     );
@@ -381,31 +414,24 @@ export default function App() {
   };
 
   const isSubjectCheckedByTeacher = (studentName, dateStr, subjectId) => {
-    const docId = `${studentName}_${dateStr}`;
-    return Boolean(submissions[docId]?.checkedSubjects?.[subjectId]);
+    const baseId = `${studentName}_${dateStr}`;
+    return Boolean(submissions[baseId]?.checkedSubjects?.[subjectId]);
   };
 
   const handleToggleTeacherCheck = async (studentName, dateStr, subjectId) => {
     if (!user) return;
-    const docId = `${studentName}_${dateStr}`;
-    const existingDoc = submissions[docId] || {
-      student: studentName,
-      date: dateStr,
-      subjects: {},
-      checkedSubjects: {}
-    };
-    const nextChecked = !Boolean(existingDoc.checkedSubjects?.[subjectId]);
+    const baseId = `${studentName}_${dateStr}`;
+    const subjectDocId = `${baseId}_${subjectId}`;
+    const nextChecked = !isSubjectCheckedByTeacher(studentName, dateStr, subjectId);
 
     try {
       await setDoc(
-        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId),
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', subjectDocId),
         {
           student: studentName,
           date: dateStr,
-          checkedSubjects: {
-            ...(existingDoc.checkedSubjects || {}),
-            [subjectId]: nextChecked
-          },
+          subjectId,
+          checked: nextChecked,
           lastUpdated: Date.now()
         },
         { merge: true }
@@ -423,8 +449,8 @@ export default function App() {
   };
 
   const getStudentDayStatus = (studentName, dateStr) => {
-    const docId = `${studentName}_${dateStr}`;
-    const record = submissions[docId];
+    const baseId = `${studentName}_${dateStr}`;
+    const record = submissions[baseId];
     const requiredSubjects = SUBJECTS.filter((s) => isSubjectRequiredOnDate(studentName, s.id, dateStr));
 
     if (!record || !record.subjects) return 'waiting';
@@ -511,6 +537,10 @@ export default function App() {
         setPinError('관리자 설정을 불러오는 중입니다. 1~2초 후 다시 시도해주세요.');
         return;
       }
+      if (adminConfigError && adminConfigError !== 'not-found') {
+        setPinError(`관리자 설정을 불러오지 못했습니다. (${adminConfigError})`);
+        return;
+      }
       const expectedAdminPin = String(adminConfig?.adminPin ?? adminConfig?.pin ?? '0000').trim();
       if (cleanedPin === expectedAdminPin) {
         setIsAdminAuthenticated(true);
@@ -523,49 +553,45 @@ export default function App() {
     }
   };
 
+  // 과목별 문서(학생_날짜_과목)에 사진 저장
   const handlePhotoUpload = async (e, subjectId) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0 || !selectedStudent || !user || isUploading) return;
 
     setIsUploading(true);
-    showToast(`${files.length}장의 사진을 Storage에 업로드하는 중입니다...`, 'info');
+    showToast(`${files.length}장의 사진을 압축하여 업로드하는 중입니다...`, 'info');
     try {
       const newPhotos = [];
       for (const file of files) {
-        const photoId = `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-        const { url, storagePath } = await uploadPhotoToStorage(
-          file,
-          selectedStudent,
-          selectedDate,
-          subjectId,
-          photoId
-        );
+        const compressedDataUrl = await compressImage(file);
         newPhotos.push({
-          id: photoId,
-          url,
-          storagePath,
+          id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          url: compressedDataUrl,
           uploadedAt: Date.now(),
           fileName: file.name
         });
       }
 
-      const docId = `${selectedStudent}_${selectedDate}`;
-      const existingDoc = submissions[docId] || { student: selectedStudent, date: selectedDate, subjects: {} };
-      const existingPhotos = existingDoc.subjects?.[subjectId] || [];
+      const baseId = `${selectedStudent}_${selectedDate}`;
+      const subjectDocId = `${baseId}_${subjectId}`;
+      const existingPhotos = submissions[baseId]?.subjects?.[subjectId] || [];
 
-      const updatedSubjects = {
-        ...(existingDoc.subjects || {}),
-        [subjectId]: [...existingPhotos, ...newPhotos]
+      const payload = {
+        student: selectedStudent,
+        date: selectedDate,
+        subjectId,
+        photos: [...existingPhotos, ...newPhotos],
+        lastUpdated: Date.now()
       };
 
+      if (estimateDocBytes(payload) > 950000) {
+        showToast('이 과목의 오늘 사진 용량이 1MB 한도에 가까워졌습니다. 일부 삭제 후 올려주세요.', 'error');
+        return;
+      }
+
       await setDoc(
-        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId),
-        {
-          student: selectedStudent,
-          date: selectedDate,
-          subjects: updatedSubjects,
-          lastUpdated: Date.now()
-        },
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', subjectDocId),
+        payload,
         { merge: true }
       );
 
@@ -573,7 +599,12 @@ export default function App() {
     } catch (err) {
       console.error('Upload error:', err);
       const code = err?.code || err?.name || 'unknown';
-      showToast(`사진 업로드 실패 (${code})`, 'error');
+      const msg = String(err?.message || '');
+      if (msg.includes('maximum size') || msg.includes('exceeds') || code === 'invalid-argument') {
+        showToast('해당 과목 용량(1MB)이 가득 찼습니다. 기존 사진을 일부 삭제 후 시도해주세요.', 'error');
+      } else {
+        showToast(`사진 업로드 실패 (${code})`, 'error');
+      }
     } finally {
       setIsUploading(false);
       e.target.value = '';
@@ -582,20 +613,25 @@ export default function App() {
 
   const handleDeletePhoto = async (subjectId, photoIndex) => {
     if (!selectedStudent || !user) return;
-    const docId = `${selectedStudent}_${selectedDate}`;
-    const existingDoc = submissions[docId];
-    if (!existingDoc) return;
+    const baseId = `${selectedStudent}_${selectedDate}`;
+    const subjectDocId = `${baseId}_${subjectId}`;
+    const currentList = [...(submissions[baseId]?.subjects?.[subjectId] || [])];
+    if (photoIndex < 0 || photoIndex >= currentList.length) return;
 
-    const currentList = [...(existingDoc.subjects?.[subjectId] || [])];
-    const targetPhoto = currentList[photoIndex];
     currentList.splice(photoIndex, 1);
 
     try {
-      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
-        [`subjects.${subjectId}`]: currentList,
-        lastUpdated: Date.now()
-      });
-      await deleteStoragePhotoSafe(targetPhoto?.storagePath);
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', subjectDocId),
+        {
+          student: selectedStudent,
+          date: selectedDate,
+          subjectId,
+          photos: currentList,
+          lastUpdated: Date.now()
+        },
+        { merge: true }
+      );
       showToast('사진이 삭제되었습니다.', 'info');
     } catch (err) {
       showToast(`삭제 오류 (${err?.code || 'error'})`, 'error');
@@ -615,33 +651,36 @@ export default function App() {
 
     setIsUploading(true);
     try {
-      const docId = `${selectedStudent}_${selectedDate}`;
-      const existingDoc = submissions[docId];
-      const updatedList = [...(existingDoc?.subjects?.[overwriteTarget.subjectId] || [])];
-      const prevPhoto = updatedList[overwriteTarget.photoIndex];
-
-      const photoId = `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-      const { url, storagePath } = await uploadPhotoToStorage(
-        file,
-        selectedStudent,
-        selectedDate,
-        overwriteTarget.subjectId,
-        photoId
-      );
+      const compressedDataUrl = await compressImage(file);
+      const baseId = `${selectedStudent}_${selectedDate}`;
+      const subjectDocId = `${baseId}_${overwriteTarget.subjectId}`;
+      const updatedList = [...(submissions[baseId]?.subjects?.[overwriteTarget.subjectId] || [])];
 
       updatedList[overwriteTarget.photoIndex] = {
-        id: photoId,
-        url,
-        storagePath,
+        id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+        url: compressedDataUrl,
         uploadedAt: Date.now(),
         fileName: file.name
       };
 
-      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', docId), {
-        [`subjects.${overwriteTarget.subjectId}`]: updatedList,
+      const payload = {
+        student: selectedStudent,
+        date: selectedDate,
+        subjectId: overwriteTarget.subjectId,
+        photos: updatedList,
         lastUpdated: Date.now()
-      });
-      await deleteStoragePhotoSafe(prevPhoto?.storagePath);
+      };
+
+      if (estimateDocBytes(payload) > 950000) {
+        showToast('과목 용량(1MB) 초과로 덮어쓰기가 취소되었습니다.', 'error');
+        return;
+      }
+
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'homework_submissions', subjectDocId),
+        payload,
+        { merge: true }
+      );
 
       showToast('사진이 새로운 이미지로 덮어씌워졌습니다!', 'success');
     } catch (err) {
@@ -865,7 +904,7 @@ export default function App() {
               )}
             </div>
             <span className="text-xs text-slate-500 flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" /> 사진 10일 보관 후 자동 폐기
+              <Clock className="w-3.5 h-3.5" /> 사진 7일 보관 후 자동 폐기
             </span>
           </div>
 
@@ -938,7 +977,7 @@ export default function App() {
                     )}
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (Storage 저장 · 업로드 시각 자동 기록)
+                    시간 제한 없이 날짜를 선택해 사진을 올릴 수 있습니다. (과목별 분리 저장 · 7일 자동 보관)
                   </p>
                 </div>
               </div>
@@ -1049,8 +1088,8 @@ export default function App() {
 
           {(() => {
             const currentSub = SUBJECTS.find((s) => s.id === activeSubject);
-            const docId = `${selectedStudent}_${selectedDate}`;
-            const photos = submissions[docId]?.subjects?.[activeSubject] || [];
+            const baseId = `${selectedStudent}_${selectedDate}`;
+            const photos = submissions[baseId]?.subjects?.[activeSubject] || [];
             const isRequired = isSubjectRequiredOnDate(selectedStudent, activeSubject, selectedDate);
             const currentFreq = getSubjectFrequency(selectedStudent, activeSubject);
             const isChecked = isSubjectCheckedByTeacher(selectedStudent, selectedDate, activeSubject);
@@ -1136,7 +1175,7 @@ export default function App() {
                                 <span>업로드: {formatExactTime(photo.uploadedAt)}</span>
                               </div>
                               <p className="text-[11px] text-rose-500 font-medium mt-1">
-                                {retention.text} (10일 보관 정책)
+                                {retention.text} (7일 보관 정책)
                               </p>
                             </div>
 
@@ -1565,7 +1604,7 @@ export default function App() {
                 <h3 className="text-lg font-bold text-slate-900">
                   {adminDetailCell.student} 학생 - {adminDetailCell.date.replace('-', '월 ')}일 제출 상세
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 10일 보관 후 자동 폐기됩니다.</p>
+                <p className="text-xs text-slate-500 mt-0.5">업로드된 사진은 7일 보관 후 자동 폐기됩니다.</p>
               </div>
               <button
                 onClick={() => setAdminDetailCell(null)}
@@ -1577,8 +1616,8 @@ export default function App() {
 
             <div className="p-5 overflow-y-auto space-y-5">
               {SUBJECTS.map((sub) => {
-                const docId = `${adminDetailCell.student}_${adminDetailCell.date}`;
-                const photos = submissions[docId]?.subjects?.[sub.id] || [];
+                const baseId = `${adminDetailCell.student}_${adminDetailCell.date}`;
+                const photos = submissions[baseId]?.subjects?.[sub.id] || [];
                 const isReq = isSubjectRequiredOnDate(adminDetailCell.student, sub.id, adminDetailCell.date);
                 const isChecked = isSubjectCheckedByTeacher(adminDetailCell.student, adminDetailCell.date, sub.id);
 
@@ -1656,4 +1695,3 @@ export default function App() {
       )}
     </div>
   );
-}
